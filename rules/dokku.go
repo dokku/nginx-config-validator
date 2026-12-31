@@ -622,23 +622,27 @@ var unixSocketUpstream = rule{
 	},
 }
 
-// variableHost returns whether an upstream url with variables can evaluate to a host starting with unix:, which nginx
-// accepts when it parses the evaluated value at run time (ngx_inet.c: ngx_parse_url). That needs a variable in the
-// scheme, or a host whose literal start, before its first variable, could still grow into unix:.
+// variableHost returns whether an upstream url with variables can evaluate to a host starting with unix:. nginx fills
+// in the variables first, then strips a scheme and accepts a unix: host (ngx_http_proxy_eval, ngx_parse_url), so only
+// the literal text before the first variable can settle it: either it holds a whole :// followed by host text that
+// cannot grow into unix:, or it holds no :// and could not grow into a scheme or into unix: either.
 func variableHost(value string) bool {
-	if !strings.Contains(value, "$") {
-		return false
-	}
-	rest := value
-	if scheme, after, ok := strings.Cut(value, "://"); ok {
-		if strings.Contains(scheme, "$") {
-			return true
-		}
-		rest = after
-	}
-	literal, _, hasVariable := strings.Cut(rest, "$")
+	literal, _, hasVariable := strings.Cut(value, "$")
 	if !hasVariable {
 		return false
 	}
-	return strings.HasPrefix("unix:", strings.ToLower(literal))
+	literal = strings.ToLower(literal)
+	if _, host, ok := strings.Cut(literal, "://"); ok {
+		return strings.HasPrefix("unix:", host)
+	}
+	for _, scheme := range upstreamSchemes {
+		if strings.HasPrefix(scheme, literal) {
+			return true
+		}
+	}
+	return strings.HasPrefix("unix:", literal)
 }
+
+// upstreamSchemes are the schemes nginx strips from an evaluated upstream url before it parses the host
+// (ngx_http_proxy_eval, ngx_http_grpc_eval, ngx_http_uwsgi_eval)
+var upstreamSchemes = []string{"http://", "https://", "grpc://", "grpcs://", "uwsgi://", "suwsgi://"}

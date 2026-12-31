@@ -235,6 +235,20 @@ func FastcgiSplitProblem(pattern string) string {
 	return ""
 }
 
+// FastcgiScriptNameCanBeEmpty returns whether the first group of a fastcgi_split_path_info regex that passed
+// FastcgiSplitProblem can match the empty string
+func FastcgiScriptNameCanBeEmpty(pattern string) bool {
+	parsed, err := parseRegex(pattern, false)
+	if err != nil || parsed.Op != syntax.OpConcat || len(parsed.Sub) != 4 {
+		return true
+	}
+	group, err := regexp.Compile("^(?:" + parsed.Sub[1].Sub[0].String() + ")$")
+	if err != nil {
+		return true
+	}
+	return group.MatchString("")
+}
+
 // startsWithSlash returns whether every match of a regex starts with a literal /
 func startsWithSlash(node *syntax.Regexp) bool {
 	switch node.Op {

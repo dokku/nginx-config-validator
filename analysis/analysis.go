@@ -41,7 +41,8 @@ type Variable struct {
 	Capture bool
 
 	// Empty is set for uri variables that can also be empty: $fastcgi_path_info is empty when no split matched, and
-	// $fastcgi_script_name when the first group of the split matched nothing
+	// $fastcgi_script_name when a split's first group can match nothing. Without a split, or when it does not match,
+	// $fastcgi_script_name is $uri (ngx_http_fastcgi_module.c: ngx_http_fastcgi_split)
 	Empty bool
 
 	// Query is set when the variable can hold a ?, which moves where nginx splits a uri evaluated at run time
@@ -62,6 +63,9 @@ type Analysis struct {
 	hostQuery   bool
 
 	fastcgiProblem string
+
+	// scriptNameEmpty is set when a fastcgi_split_path_info regex can set $fastcgi_script_name to an empty first group
+	scriptNameEmpty bool
 }
 
 // New returns an empty analysis for a config that runs on nginx nginxMin or later; empty means the oldest supported
@@ -184,6 +188,10 @@ func (a *Analysis) AddFastcgiSplit(pattern string) {
 	}
 	if problem := FastcgiSplitProblem(pattern); problem != "" {
 		a.fastcgiProblem = fmt.Sprintf("the fastcgi_split_path_info regex %q %s", pattern, problem)
+		return
+	}
+	if FastcgiScriptNameCanBeEmpty(pattern) {
+		a.scriptNameEmpty = true
 	}
 }
 
@@ -205,7 +213,7 @@ func (a *Analysis) Variable(name string) Variable {
 		if a.fastcgiProblem != "" {
 			return Variable{Name: name, Reason: a.fastcgiProblem}
 		}
-		return Variable{Name: name, Class: ClassURI, Query: true, Empty: true}
+		return Variable{Name: name, Class: ClassURI, Query: true, Empty: name == "fastcgi_path_info" || a.scriptNameEmpty}
 	case "document_root", "realpath_root":
 		return Variable{Name: name, Class: ClassRoot}
 	}
