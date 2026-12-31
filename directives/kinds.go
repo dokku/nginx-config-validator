@@ -280,12 +280,15 @@ func ArgKinds(name string, parent string, args []string) []Kind {
 	return entry.positional(args)
 }
 
-// positional returns kinds from an entry's Args, Rest and Params
+// positional returns kinds from an entry's Args, Rest and Params. A position of Args whose kind is not literal keeps
+// that kind even when its value looks like a name=value parameter, since nginx reads it positionally: the first
+// argument of proxy_cache_path is the path, whatever it holds.
 func (e *KindEntry) positional(args []string) []Kind {
 	kinds := make([]Kind, len(args))
 	position := 0
 	for i, arg := range args {
-		if name, _, ok := strings.Cut(arg, "="); ok && e.Params != nil {
+		fixed := position < len(e.Args) && e.Args[position] != KindLiteral
+		if name, _, ok := strings.Cut(arg, "="); ok && e.Params != nil && !fixed {
 			if kind, ok := e.Params[name]; ok {
 				kinds[i] = kind
 				continue

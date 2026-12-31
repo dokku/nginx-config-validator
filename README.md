@@ -85,7 +85,7 @@ paths:
   log: [/var/log/nginx]
   include: [/etc/nginx]
 rules:
-  some-rule:
+  autoindex-not-allowed:
     action: warn
 ```
 
@@ -105,7 +105,7 @@ rules:
 
 The rules are listed in [the docs](docs/README.md), each with its own page. They read every argument by what nginx does with it, a file path, a request uri, a regex that sets captures and so on, rather than by how it looks, and they judge variables in paths by what each can hold, worked out from nginx's source and the rest of the config: see [variables in paths](docs/variables.md).
 
-Entries of `map`, `geo`, `types`, `split_clients` and `charset_map` blocks are not checked as directives, except by `include-not-allowed`, but `map` regexes still set captures.
+Entries of `map`, `geo`, `types`, `split_clients` and `charset_map` blocks are not checked as directives, except by the include rules, but `map` regexes still set captures.
 
 ## Directive tables
 

@@ -91,7 +91,8 @@ func allowlistProblem(pattern string, parsed *syntax.Regexp, fastcgi bool) strin
 				return "uses a group other than (...) and (?:...)"
 			}
 		case c == '[':
-			if i+1 < len(pattern) && (pattern[i+1] == ':' || pattern[i+1] == '=' || pattern[i+1] == '.') {
+			if i+1 < len(pattern) && (pattern[i+1] == ':' || pattern[i+1] == '=' || pattern[i+1] == '.') &&
+				strings.Contains(pattern[i+2:], string(pattern[i+1])+"]") {
 				return "uses a POSIX character class"
 			}
 		}

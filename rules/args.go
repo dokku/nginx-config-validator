@@ -81,8 +81,9 @@ func Checked(n *Node) bool {
 	return !n.InValueBlock && !n.CaptureContextOnly
 }
 
-// Analysis returns what the variables of the config can hold, worked out once per check from every statement,
-// capture context included
+// Analysis returns what the variables of the config can hold, worked out from every statement, capture context
+// included. It is computed once per check, and only kept once every file has been read, so an include filter that
+// calls it while files are loading never fixes a partial result.
 func (c *Context) Analysis() *analysis.Analysis {
 	if a, ok := c.Data["analysis"].(*analysis.Analysis); ok {
 		return a
@@ -91,7 +92,9 @@ func (c *Context) Analysis() *analysis.Analysis {
 	c.Config.WalkAll(func(n *Node) {
 		a.Statement(n.Name(), Parent(c, n), n.Args(), n.InValueBlock)
 	})
-	c.Data["analysis"] = a
+	if c.Config.Loaded {
+		c.Data["analysis"] = a
+	}
 	return a
 }
 
@@ -105,6 +108,9 @@ type containment struct {
 
 	// checker resolves paths; zero means the context's checker
 	checker *paths.Checker
+
+	// root allows values starting with a root-valued variable, which serve-path contains
+	root bool
 }
 
 // Contained returns whether a path value stays inside one of the directories once its variables are filled in, and
@@ -129,8 +135,10 @@ func (c *Context) contained(parts []analysis.Part, rule containment) (bool, stri
 	switch {
 	case anchor.Problem != "":
 		return false, anchor.Problem
-	case anchor.Root:
+	case anchor.Root && rule.root:
 		return true, ""
+	case anchor.Root:
+		return false, "it starts with a variable that holds the root, which is not in an allowed directory"
 	case !strings.HasPrefix(anchor.Dir, "/"):
 		return false, "it is not an absolute path"
 	}
@@ -160,8 +168,11 @@ func (c *Context) absolute(parts []analysis.Part) ([]analysis.Part, bool) {
 	if len(parts) > 0 && !parts[0].IsVar() && strings.HasPrefix(parts[0].Text, "/") {
 		return parts, true
 	}
-	if len(parts) > 0 && parts[0].IsVar() && c.Analysis().Variable(parts[0].Var).Class == analysis.ClassRoot {
-		return parts, true
+	if len(parts) > 0 && parts[0].IsVar() {
+		switch c.Analysis().Variable(parts[0].Var).Class {
+		case analysis.ClassRoot, analysis.ClassURI:
+			return parts, true
+		}
 	}
 	if c.Config.ConfRoot == "" {
 		return parts, false

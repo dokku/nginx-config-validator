@@ -1,6 +1,6 @@
 # cache-path
 
-Checks the `*_cache_path` and `*_temp_path` directories, which nginx creates. A directory must lie strictly inside `paths.cache` and may not use variables.
+Checks the `*_cache_path` and `*_temp_path` directories, which nginx creates. A directory must lie strictly inside `paths.cache` and may not use variables. The first argument of a `*_cache_path` is the directory even when it looks like a parameter, such as `levels=/x`.
 
 | Risk | Default action |
 |---|---|

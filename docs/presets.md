@@ -31,8 +31,12 @@ These presets replace the checks in dokku's `nginx-vhosts` and `openresty-vhosts
 - Every variable outside the classes in [variables in paths](variables.md) is refused in any file path, including `if (-f $request_filename)`, `fastcgi_param SCRIPT_FILENAME $request_filename` and `ssl_certificate` paths with `$ssl_server_name`.
 - `auth_basic_user_file` is checked by `read-path`.
 - `try_files` fallbacks and `error_page` targets may not hold `$uri`, or a capture or `$host` that can hold `?`, before their query string.
-- A `fastcgi_split_path_info` regex must end in `\z` for the fastcgi variables to be used in paths.
+- A `fastcgi_split_path_info` regex must end in `\z` for the fastcgi variables to be used in paths, and text glued right after them must start with `/`.
+- A `*_pass` target may not start its host with a variable, as in `proxy_pass http://$backend`, since nginx would accept a `unix:` address from it.
 - `.` outside a regex's groups makes its captures unsafe.
 - An include cycle is refused.
 
-They allow one config those checks refused: a redirect target such as `return 302 /../x`, which names no file on the host.
+They allow some configs those checks refused:
+
+- A redirect target such as `return 302 /../x`, which names no file on the host.
+- Directives from modules outside the directive tables, such as `geoip2`, whose files dokku checked as reads. Their arguments are checked as uris instead, so a plain absolute file name passes.

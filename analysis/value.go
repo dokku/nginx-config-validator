@@ -159,7 +159,8 @@ func (a *Analysis) StartsAbsolute(parts []Part) bool {
 		return false
 	}
 	if parts[0].IsVar() {
-		return a.Variable(parts[0].Var).Class == ClassURI
+		v := a.Variable(parts[0].Var)
+		return v.Class == ClassURI && !v.Empty
 	}
 	return strings.HasPrefix(parts[0].Text, "/")
 }
@@ -245,7 +246,18 @@ func (a *Analysis) DotSegments(parts []Part) []string {
 			continue
 		}
 
-		switch a.Variable(part.Var).Class {
+		v := a.Variable(part.Var)
+		switch {
+		case v.Class == ClassURI && v.Empty:
+			if current.dot() {
+				found = append(found, current.text.String())
+			}
+			current.values[""] = true
+			current.values[otherSegment] = true
+			current.text.WriteString(part.String())
+			continue
+		}
+		switch v.Class {
 		case ClassSegment:
 			current.add(part.String(), "", otherSegment)
 		case ClassURI, ClassRoot:
@@ -292,9 +304,14 @@ func (a *Analysis) Anchor(parts []Part) Anchor {
 		return Anchor{Dir: prefix, Whole: true}
 	}
 
-	switch a.Variable(parts[1].Var).Class {
-	case ClassURI:
+	next := a.Variable(parts[1].Var)
+	switch {
+	case next.Class == ClassURI && !next.Empty:
 		return Anchor{Dir: prefix}
+	case next.Class == ClassURI && strings.HasSuffix(prefix, "/") && (len(parts) == 2 || !parts[2].IsVar() && strings.HasPrefix(parts[2].Text, "/")):
+		return Anchor{Dir: prefix}
+	}
+	switch next.Class {
 	case ClassRoot:
 		return Anchor{Problem: "the variable " + parts[1].String() + " is not at the start of the value"}
 	}
@@ -322,8 +339,15 @@ func (a *Analysis) StructureProblems(parts []Part) []string {
 			}
 			if i+1 < len(parts) {
 				next := parts[i+1]
-				if next.IsVar() && a.Variable(next.Var).Class != ClassURI || !next.IsVar() && !strings.HasPrefix(next.Text, "/") {
+				nextClass := ClassURI
+				if next.IsVar() {
+					nextClass = a.Variable(next.Var).Class
+				}
+				if next.IsVar() && nextClass != ClassURI && nextClass != ClassUnsafe || !next.IsVar() && !strings.HasPrefix(next.Text, "/") {
 					problems = append(problems, part.String()+" must be followed by a / or a uri variable, or a sibling of the root can be named")
+				} else if next.IsVar() && nextClass == ClassURI && a.Variable(next.Var).Empty && i+2 < len(parts) &&
+					(parts[i+2].IsVar() || !strings.HasPrefix(parts[i+2].Text, "/")) {
+					problems = append(problems, next.String()+" can be empty, so after "+part.String()+" it must end the value or be followed by a /, or a sibling of the root can be named")
 				}
 			}
 		case ClassURI:

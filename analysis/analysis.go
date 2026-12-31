@@ -40,6 +40,10 @@ type Variable struct {
 	// Capture is set for numbered regex captures
 	Capture bool
 
+	// Empty is set for uri variables that can also be empty: $fastcgi_path_info is empty when no split matched, and
+	// $fastcgi_script_name when the first group of the split matched nothing
+	Empty bool
+
 	// Query is set when the variable can hold a ?, which moves where nginx splits a uri evaluated at run time
 	Query bool
 
@@ -201,7 +205,7 @@ func (a *Analysis) Variable(name string) Variable {
 		if a.fastcgiProblem != "" {
 			return Variable{Name: name, Reason: a.fastcgiProblem}
 		}
-		return Variable{Name: name, Class: ClassURI, Query: true}
+		return Variable{Name: name, Class: ClassURI, Query: true, Empty: true}
 	case "document_root", "realpath_root":
 		return Variable{Name: name, Class: ClassRoot}
 	}

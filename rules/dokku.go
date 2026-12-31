@@ -45,7 +45,7 @@ var startupCodeDirective = rule{
 		CWE:           "CWE-94",
 	},
 	statement: func(c *Context, n *Node) {
-		if Checked(n) && directives.Categorized(n.Name(), "startup-code") {
+		if Checked(n) && isStartupCode(n.Name()) {
 			c.Report(n, "the %s directive loads code into the nginx master process", n.Name())
 		}
 	},
@@ -63,10 +63,28 @@ var scriptingDirective = rule{
 		if c.Policy.Allow.Scripting || !Checked(n) {
 			return
 		}
-		if n.IsLuaBlock || directives.Categorized(n.Name(), "scripting") {
+		if n.IsLuaBlock || isScripting(n.Name()) {
 			c.Report(n, "the %s directive runs code in nginx worker processes, which needs allow.scripting", n.Name())
 		}
 	},
+}
+
+// isStartupCode returns whether a directive loads code into the master process: a directive tagged startup-code, or a
+// directive outside the tables named like one, as dokku matched them
+func isStartupCode(name string) bool {
+	if directives.Categorized(name, "startup-code") {
+		return true
+	}
+	return len(directives.Lookup(name)) == 0 && (strings.HasPrefix(name, "perl") || strings.HasPrefix(name, "init_by_lua"))
+}
+
+// isScripting returns whether a directive runs Lua or njs code: a directive tagged scripting, or a directive outside the
+// tables named like one, such as js_include from older njs
+func isScripting(name string) bool {
+	if directives.Categorized(name, "scripting") {
+		return true
+	}
+	return len(directives.Lookup(name)) == 0 && (strings.Contains(name, "_by_lua") || strings.HasPrefix(name, "js_"))
 }
 
 var includeArguments = rule{
@@ -177,7 +195,7 @@ var servePath = rule{
 				c.Report(n, "%s %s may not start with a variable that holds the root itself", n.Name(), arg.Value)
 				continue
 			}
-			limit := containment{dirs: c.Policy.Paths.Serve}
+			limit := containment{dirs: c.Policy.Paths.Serve, root: true}
 			if strings.HasSuffix(n.Name(), "_param") {
 				limit.checker = c.lexical()
 			}
@@ -481,7 +499,11 @@ var dotSegmentInPath = rule{
 				parts = append([]analysis.Part{{Text: "/"}}, parts...)
 			}
 			if dots := a.DotSegments(parts); len(dots) > 0 {
-				c.Report(n, "%s %s may not use the . or .. segment %s, also next to a variable", n.Name(), arg.Value, dots[0])
+				if strings.Contains(dots[0], "$") {
+					c.Report(n, "%s %s may not use the segment %s, which becomes . or .. when its variables are empty or short", n.Name(), arg.Value, dots[0])
+				} else {
+					c.Report(n, "%s %s may not use the . or .. segment %s", n.Name(), arg.Value, dots[0])
+				}
 				continue
 			}
 			if uriKinds[arg.Kind] && classified && !a.StartsAbsolute(parts) {
@@ -591,7 +613,32 @@ var unixSocketUpstream = rule{
 			}
 			if strings.Contains(strings.ToLower(arg.Value), "unix:") {
 				c.Report(n, "%s %s may not use a unix socket", n.Name(), arg.Value)
+				continue
+			}
+			if arg.Kind == directives.KindUpstreamURL && variableHost(arg.Value) {
+				c.Report(n, "%s %s may not use a variable in its scheme or host, since it can name a unix socket at run time", n.Name(), arg.Value)
 			}
 		}
 	},
+}
+
+// variableHost returns whether an upstream url with variables can evaluate to a host starting with unix:, which nginx
+// accepts when it parses the evaluated value at run time (ngx_inet.c: ngx_parse_url). That needs a variable in the
+// scheme, or a host whose literal start, before its first variable, could still grow into unix:.
+func variableHost(value string) bool {
+	if !strings.Contains(value, "$") {
+		return false
+	}
+	rest := value
+	if scheme, after, ok := strings.Cut(value, "://"); ok {
+		if strings.Contains(scheme, "$") {
+			return true
+		}
+		rest = after
+	}
+	literal, _, hasVariable := strings.Cut(rest, "$")
+	if !hasVariable {
+		return false
+	}
+	return strings.HasPrefix("unix:", strings.ToLower(literal))
 }

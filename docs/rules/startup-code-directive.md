@@ -2,7 +2,7 @@
 
 Refuses directives that load code or modules into the nginx master process, which usually runs as root: `load_module`, `ssl_engine`, `env`, the `perl` directives, `init_by_lua*` and the njs native module loaders.
 
-Nothing in a config checked by this rule can be allowed to run code before nginx drops privileges. `allow.scripting` does not change this rule.
+Directives outside the [directive tables](../../README.md#directive-tables) are refused too when their name starts with `perl` or `init_by_lua`. Nothing in a config checked by this rule can be allowed to run code before nginx drops privileges. `allow.scripting` does not change this rule.
 
 | Risk | Default action |
 |---|---|
