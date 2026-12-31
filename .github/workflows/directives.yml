@@ -21,8 +21,8 @@ jobs:
         run: bash internal/generate/generate.sh
       - name: report changes
         run: |
-          if ! git diff --quiet -- directives/table.gen.go; then
-            git diff --stat -- directives/table.gen.go
+          if ! git diff --quiet -- directives/table.gen.go directives/variables.gen.go; then
+            git diff --stat -- directives/table.gen.go directives/variables.gen.go
             echo "::warning::the directive tables are out of date; run internal/generate/generate.sh"
             exit 1
           fi

@@ -2,6 +2,7 @@ package rules
 
 import (
 	"io/fs"
+	"slices"
 	"strings"
 
 	"github.com/dokku/nginx-config-validator/analysis"
@@ -90,7 +91,11 @@ func (c *Context) Analysis() *analysis.Analysis {
 	}
 	a := analysis.New(c.Policy.Nginx.Min)
 	c.Config.WalkAll(func(n *Node) {
-		a.Statement(n.Name(), Parent(c, n), n.Args(), n.InValueBlock)
+		parent := Parent(c, n)
+		a.Statement(n.Name(), parent, n.Args(), n.InValueBlock)
+		if !n.IsLuaBlock {
+			a.Reads(n.Name(), parent, n.Args(), n.InValueBlock, slices.Contains(n.BlockPath(c.Config.Root), "stream"))
+		}
 	})
 	if c.Config.Loaded {
 		c.Data["analysis"] = a

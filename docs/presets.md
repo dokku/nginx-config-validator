@@ -35,6 +35,8 @@ These presets replace the checks in dokku's `nginx-vhosts` and `openresty-vhosts
 - A `fastcgi_split_path_info` regex must end in `\z` for the fastcgi variables to be used in paths, and text glued right after them must start with `/`.
 - A `*_pass` target may not start its host with a variable, as in `proxy_pass http://$backend`, since nginx would accept a `unix:` address from it.
 - `.` outside a regex's groups makes its captures unsafe.
+- Reading any variable that is not a fixed nginx built-in, such as `$http_x_custom` or a variable of the config's own, makes its captures unsafe.
+- `resolver` addresses on unix sockets are refused.
 - An include cycle is refused.
 
 They allow some configs those checks refused:

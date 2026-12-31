@@ -1,0 +1,37 @@
+package directives
+
+import "testing"
+
+func TestFixedVariable(t *testing.T) {
+	cases := []struct {
+		name    string
+		stream  bool
+		min     string
+		builtin bool
+	}{
+		{"host", false, "", true},
+		{"HOST", false, "", true},
+		{"uri", false, "", true},
+		{"document_root", false, "", true},
+		{"args", false, "", false},
+		{"limit_rate", false, "", false},
+		{"http_x_forwarded_for", false, "", true},
+		{"http_x_custom", false, "", false},
+		{"http_", false, "", false},
+		{"evil", false, "", false},
+		{"connection_time", false, "", false},
+		{"connection_time", false, "1.19.10", true},
+		{"is_request_port", false, "1.29.2", false},
+		{"is_request_port", false, "1.29.3", true},
+		{"proxy_internal_connection", false, "1.29.4", false},
+		{"ssl_preread_server_name", true, "", true},
+		{"ssl_preread_server_name", false, "", false},
+		{"request_uri", true, "", false},
+		{"host", false, "not-a-version", false},
+	}
+	for _, c := range cases {
+		if got := FixedVariable(c.name, c.stream, c.min); got != c.builtin {
+			t.Errorf("FixedVariable(%q, %t, %q) = %t, want %t", c.name, c.stream, c.min, got, c.builtin)
+		}
+	}
+}

@@ -1,4 +1,5 @@
-// Command generate writes the directive tables from the ngx_command_t arrays in nginx and module source code.
+// Command generate writes the directive tables from the ngx_command_t arrays in nginx and module source code, and
+// the built-in variable table from the ngx_http_variable_t and ngx_stream_variable_t arrays in nginx.
 //
 // It reads nginx from a git clone, every release tag from -since on, and each module from a git clone at its
 // checked-out commit:
@@ -30,6 +31,7 @@ func main() {
 	nginxDir := flag.String("nginx", "", "git clone of nginx")
 	since := flag.String("since", "1.18.0", "oldest nginx release to read")
 	out := flag.String("out", "directives/table.gen.go", "file to write")
+	variablesOut := flag.String("variables-out", "directives/variables.gen.go", "variable table to write")
 	var modules moduleFlags
 	flag.Var(&modules, "module", "name=dir of a third-party module's git clone, repeatable")
 	flag.Parse()
@@ -39,7 +41,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	table, versions, err := readNginx(*nginxDir, *since)
+	table, variables, versions, err := readNginx(*nginxDir, *since)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -69,6 +71,36 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+
+	code, err = renderVariables(variables, versions)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if err := os.WriteFile(*variablesOut, code, 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+// variable is one ngx_http_variable_t or ngx_stream_variable_t entry
+type variable struct {
+	Name       string
+	Module     string
+	Stream     bool
+	Prefix     bool
+	Changeable bool
+}
+
+// key identifies a variable across versions
+func (v variable) key() string {
+	return fmt.Sprintf("%s\x00%s\x00%t\x00%t\x00%t", v.Name, v.Module, v.Stream, v.Prefix, v.Changeable)
+}
+
+// variableEntry is a variable with the nginx versions that have it
+type variableEntry struct {
+	variable
+	versions []string
 }
 
 // definition is one ngx_command_t entry
@@ -90,16 +122,17 @@ type entry struct {
 	versions []string
 }
 
-// readNginx reads every release tag from since on and returns the definitions with the versions that have each
-func readNginx(dir string, since string) (map[string]*entry, []string, error) {
+// readNginx reads every release tag from since on and returns the definitions and variables with the versions that
+// have each
+func readNginx(dir string, since string) (map[string]*entry, map[string]*variableEntry, []string, error) {
 	output, err := git(dir, "tag", "--list", "release-*")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	minimum, err := parseVersion(since)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	tags := []string{}
@@ -116,10 +149,11 @@ func readNginx(dir string, since string) (map[string]*entry, []string, error) {
 		return compareVersions(a, b) < 0
 	})
 	if len(tags) == 0 {
-		return nil, nil, fmt.Errorf("no release tags from %s on in %s", since, dir)
+		return nil, nil, nil, fmt.Errorf("no release tags from %s on in %s", since, dir)
 	}
 
 	table := map[string]*entry{}
+	variables := map[string]*variableEntry{}
 	versions := []string{}
 	for _, tag := range tags {
 		version := strings.TrimPrefix(tag, "release-")
@@ -127,7 +161,7 @@ func readNginx(dir string, since string) (map[string]*entry, []string, error) {
 
 		files, err := git(dir, "ls-tree", "-r", "--name-only", tag, "src")
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		for _, file := range strings.Fields(files) {
 			if !strings.HasSuffix(file, ".c") {
@@ -135,7 +169,17 @@ func readNginx(dir string, since string) (map[string]*entry, []string, error) {
 			}
 			source, err := git(dir, "show", tag+":"+file)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
+			}
+			for _, v := range parseVariables(source, moduleName(file)) {
+				existing, ok := variables[v.key()]
+				if !ok {
+					existing = &variableEntry{variable: v}
+					variables[v.key()] = existing
+				}
+				if len(existing.versions) == 0 || existing.versions[len(existing.versions)-1] != version {
+					existing.versions = append(existing.versions, version)
+				}
 			}
 			for _, def := range parseCommands(source, moduleName(file)) {
 				existing, ok := table[def.key()]
@@ -149,7 +193,7 @@ func readNginx(dir string, since string) (map[string]*entry, []string, error) {
 			}
 		}
 	}
-	return table, versions, nil
+	return table, variables, versions, nil
 }
 
 // readModule reads a third-party module at its checked-out commit and returns the commit
@@ -185,10 +229,11 @@ func moduleName(file string) string {
 }
 
 var (
-	commandsArray = regexp.MustCompile(`ngx_command_t\s+\w+\s*\[\s*\]\s*=\s*\{`)
-	stringName    = regexp.MustCompile(`^ngx_string\(\s*"([^"]+)"\s*\)$`)
-	comments      = regexp.MustCompile(`(?s)/\*.*?\*/|//[^\n]*`)
-	preprocessor  = regexp.MustCompile(`(?m)^\s*#.*$`)
+	commandsArray  = regexp.MustCompile(`ngx_command_t\s+\w+\s*\[\s*\]\s*=\s*\{`)
+	variablesArray = regexp.MustCompile(`ngx_(http|stream)_variable_t\s+\w+\s*\[\s*\]\s*=\s*\{`)
+	stringName     = regexp.MustCompile(`^ngx_string\(\s*"([^"]+)"\s*\)$`)
+	comments       = regexp.MustCompile(`(?s)/\*.*?\*/|//[^\n]*`)
+	preprocessor   = regexp.MustCompile(`(?m)^\s*#.*$`)
 )
 
 // parseCommands returns the entries of every ngx_command_t array in a C source file
@@ -226,6 +271,64 @@ func parseCommands(source string, module string) []definition {
 		}
 	}
 	return definitions
+}
+
+// parseVariables returns the entries of every ngx_http_variable_t and ngx_stream_variable_t array in a C source file
+func parseVariables(source string, module string) []variable {
+	source = comments.ReplaceAllString(source, "")
+	source = preprocessor.ReplaceAllString(source, "")
+
+	variables := []variable{}
+	for _, match := range variablesArray.FindAllStringSubmatchIndex(source, -1) {
+		stream := source[match[2]:match[3]] == "stream"
+		body, ok := balanced(source[match[1]-1:])
+		if !ok {
+			continue
+		}
+		for _, item := range topLevelBlocks(body) {
+			fields := splitTopLevel(item, ',')
+			if len(fields) < 5 {
+				continue
+			}
+			name := stringName.FindStringSubmatch(strings.TrimSpace(fields[0]))
+			if name == nil {
+				continue
+			}
+			variables = append(variables, variable{
+				Name:       name[1],
+				Module:     module,
+				Stream:     stream,
+				Prefix:     strings.Contains(fields[4], "_VAR_PREFIX"),
+				Changeable: strings.Contains(fields[4], "_VAR_CHANGEABLE"),
+			})
+		}
+	}
+	return variables
+}
+
+// renderVariables writes the Go source of the variable table
+func renderVariables(variables map[string]*variableEntry, versions []string) ([]byte, error) {
+	entries := make([]*variableEntry, 0, len(variables))
+	for _, v := range variables {
+		entries = append(entries, v)
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].Name != entries[j].Name {
+			return entries[i].Name < entries[j].Name
+		}
+		return entries[i].key() < entries[j].key()
+	})
+
+	var b bytes.Buffer
+	b.WriteString("// Code generated by internal/generate. DO NOT EDIT.\n\n")
+	b.WriteString("package directives\n\n")
+	b.WriteString("var builtinVariables = []BuiltinVariable{\n")
+	for _, e := range entries {
+		fmt.Fprintf(&b, "\t{Name: %q, Module: %q, Stream: %t, Prefix: %t, Changeable: %t, Ranges: %s},\n",
+			e.Name, e.Module, e.Stream, e.Prefix, e.Changeable, ranges(e.versions, versions))
+	}
+	b.WriteString("}\n")
+	return format.Source(b.Bytes())
 }
 
 // balanced returns the text inside the brace block that starts the string

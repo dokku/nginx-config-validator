@@ -600,15 +600,15 @@ var unixSocketUpstream = rule{
 		ID:            "unix-socket-upstream",
 		Risk:          policy.RiskHigh,
 		DefaultAction: policy.ActionRefuse,
-		Summary:       "Upstreams on unix sockets, unless allow.unix_sockets is set",
+		Summary:       "Upstreams and resolvers on unix sockets, unless allow.unix_sockets is set",
 	},
 	statement: func(c *Context, n *Node) {
 		if c.Policy.Allow.UnixSockets || !Checked(n) {
 			return
 		}
-		upstreamServer := n.Name() == "server" && Parent(c, n) == "upstream"
+		addresses := n.Name() == "server" && Parent(c, n) == "upstream" || n.Name() == "resolver"
 		for _, arg := range Args(c, n) {
-			if arg.Kind != directives.KindUpstreamURL && !(upstreamServer && arg.Kind == directives.KindAddress) {
+			if arg.Kind != directives.KindUpstreamURL && !(addresses && arg.Kind == directives.KindAddress) {
 				continue
 			}
 			if strings.Contains(strings.ToLower(arg.Value), "unix:") {
