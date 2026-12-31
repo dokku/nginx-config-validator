@@ -1,0 +1,55 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func writeFile(t *testing.T, dir string, name string, content string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestExitCodes(t *testing.T) {
+	dir := t.TempDir()
+	policy := writeFile(t, dir, "policy.yml", "version: 1\n")
+	badPolicy := writeFile(t, dir, "bad.yml", "version: 2\n")
+	unknownRule := writeFile(t, dir, "unknown.yml", "version: 1\nrules:\n  no-such-rule: {action: off}\n")
+	config := writeFile(t, dir, "app.conf", "server {\n  listen 80;\n}\n")
+	broken := writeFile(t, dir, "broken.conf", "server {\n")
+
+	cases := map[string]struct {
+		args []string
+		want int
+	}{
+		"allowed":            {[]string{"check", "--policy", policy, "--context", "http", config}, 0},
+		"allowed as json":    {[]string{"check", "--policy", policy, "--context", "http", "--format", "json", config}, 0},
+		"allowed as sarif":   {[]string{"check", "--policy", policy, "--context", "http", "--format", "sarif", config}, 0},
+		"allowed as github":  {[]string{"check", "--policy", policy, "--context", "http", "--format", "github", config}, 0},
+		"quiet":              {[]string{"check", "--quiet", "--policy", policy, "--context", "http", config}, 0},
+		"invalid policy":     {[]string{"check", "--policy", badPolicy, config}, 3},
+		"unknown rule":       {[]string{"check", "--policy", unknownRule, config}, 3},
+		"missing policy":     {[]string{"check", "--policy", filepath.Join(dir, "none.yml"), config}, 3},
+		"parse error":        {[]string{"check", "--policy", policy, broken}, 3},
+		"missing file":       {[]string{"check", "--policy", policy, filepath.Join(dir, "none.conf")}, 3},
+		"unknown context":    {[]string{"check", "--policy", policy, "--context", "upstream", config}, 3},
+		"no policy flag":     {[]string{"check", config}, 2},
+		"unknown format":     {[]string{"check", "--policy", policy, "--format", "xml", config}, 2},
+		"no file":            {[]string{"check", "--policy", policy}, 2},
+		"rules":              {[]string{"rules"}, 0},
+		"rules as json":      {[]string{"rules", "--format", "json"}, 0},
+		"rules unknown form": {[]string{"rules", "--format", "sarif"}, 2},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := Run(tc.args); got != tc.want {
+				t.Errorf("Run(%v) = %d, want %d", tc.args, got, tc.want)
+			}
+		})
+	}
+}

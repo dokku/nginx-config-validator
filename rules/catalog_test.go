@@ -1,0 +1,124 @@
+package rules
+
+import (
+	"regexp"
+	"testing"
+
+	nginxconfig "github.com/dokku/nginx-config-parser"
+	"github.com/dokku/nginx-config-validator/policy"
+)
+
+var ruleID = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+
+func TestEveryRuleDeclaresItsMetadata(t *testing.T) {
+	seen := map[string]bool{}
+	for _, rule := range Catalog() {
+		meta := rule.Meta()
+		if !ruleID.MatchString(meta.ID) {
+			t.Errorf("rule ID %q must be lowercase words joined by dashes", meta.ID)
+		}
+		if seen[meta.ID] {
+			t.Errorf("rule ID %q is used twice", meta.ID)
+		}
+		seen[meta.ID] = true
+		if meta.Risk.Level() == 0 {
+			t.Errorf("%s: unknown risk %q", meta.ID, meta.Risk)
+		}
+		if !meta.DefaultAction.Valid() {
+			t.Errorf("%s: unknown default action %q", meta.ID, meta.DefaultAction)
+		}
+		if meta.Summary == "" {
+			t.Errorf("%s: missing summary", meta.ID)
+		}
+		for _, option := range meta.Options {
+			if option.Name == "" || option.Summary == "" {
+				t.Errorf("%s: option without a name or summary", meta.ID)
+			}
+			if option.Kind == "enum" && len(option.Values) == 0 {
+				t.Errorf("%s.%s: enum option without values", meta.ID, option.Name)
+			}
+		}
+	}
+}
+
+type testRule struct{ meta Meta }
+
+func (r testRule) Meta() Meta                    { return r.meta }
+func (r testRule) Statement(c *Context, n *Node) {}
+func (r testRule) Finish(c *Context)             {}
+
+func TestEffectiveAction(t *testing.T) {
+	high := Meta{ID: "high-rule", Risk: policy.RiskHigh, DefaultAction: policy.ActionWarn}
+	low := Meta{ID: "low-rule", Risk: policy.RiskLow, DefaultAction: policy.ActionWarn}
+
+	p := &policy.Policy{Version: 1}
+	if got := EffectiveAction(high, p); got != policy.ActionWarn {
+		t.Errorf("default action: got %s", got)
+	}
+
+	p.MaxRisk = policy.RiskMedium
+	if got := EffectiveAction(high, p); got != policy.ActionRefuse {
+		t.Errorf("a warn rule above max_risk refuses, got %s", got)
+	}
+	if got := EffectiveAction(low, p); got != policy.ActionWarn {
+		t.Errorf("a warn rule below max_risk warns, got %s", got)
+	}
+
+	p.Rules = map[string]policy.RuleConfig{"high-rule": {Action: policy.ActionOff}}
+	if got := EffectiveAction(high, p); got != policy.ActionOff {
+		t.Errorf("an off rule stays off above max_risk, got %s", got)
+	}
+}
+
+func TestValidatePolicy(t *testing.T) {
+	catalog := []Rule{testRule{Meta{ID: "serve-path", Risk: policy.RiskHigh, DefaultAction: policy.ActionRefuse, Summary: "s",
+		Options: []Option{{Name: "mode", Kind: "enum", Values: []string{"paths", "deny"}, Default: "paths", Summary: "m"}}}}}
+
+	ok := &policy.Policy{Version: 1, Rules: map[string]policy.RuleConfig{"serve-path": {Options: map[string]any{"mode": "deny"}}}}
+	if err := ValidatePolicy(ok, catalog); err != nil {
+		t.Errorf("valid policy refused: %v", err)
+	}
+
+	for name, rules := range map[string]map[string]policy.RuleConfig{
+		"unknown rule":   {"nope": {}},
+		"unknown option": {"serve-path": {Options: map[string]any{"style": "x"}}},
+		"bad value":      {"serve-path": {Options: map[string]any{"mode": "maybe"}}},
+	} {
+		if err := ValidatePolicy(&policy.Policy{Version: 1, Rules: rules}, catalog); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestBlockPath(t *testing.T) {
+	server := &Node{}
+	include := &Node{Parent: server}
+	location := &Node{Parent: include}
+	leaf := &Node{Parent: location}
+	server.Statement = statement("server")
+	include.Statement = statement("include")
+	location.Statement = statement("location")
+	leaf.Statement = statement("root")
+
+	got := leaf.BlockPath([]string{"http"})
+	want := []string{"http", "server", "location"}
+	if len(got) != len(want) {
+		t.Fatalf("BlockPath = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("BlockPath = %v, want %v", got, want)
+		}
+	}
+	if leaf.Enclosing("server") != server {
+		t.Error("Enclosing should find the server block through the include")
+	}
+}
+
+func statement(name string, args ...string) *nginxconfig.Statement {
+	tokens := []nginxconfig.Token{{Raw: name, Value: name}}
+	for _, arg := range args {
+		tokens = append(tokens, nginxconfig.Token{Raw: arg, Value: arg})
+	}
+	return &nginxconfig.Statement{Tokens: tokens}
+}

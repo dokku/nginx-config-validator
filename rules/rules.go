@@ -1,0 +1,352 @@
+// Package rules holds the rule interface, the config tree rules see, and the rule catalog.
+package rules
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	nginxconfig "github.com/dokku/nginx-config-parser"
+	"github.com/dokku/nginx-config-validator/paths"
+	"github.com/dokku/nginx-config-validator/policy"
+)
+
+// DocsBaseURL is where each rule's docs page lives, as DocsBaseURL + ID
+const DocsBaseURL = "https://github.com/dokku/nginx-config-validator/blob/main/docs/rules/"
+
+// Option describes one rule option
+type Option struct {
+	// Name is the option key under rules.<id> in the policy
+	Name string `json:"name"`
+
+	// Values are the allowed values; empty means any value of Kind
+	Values []string `json:"values,omitempty"`
+
+	// Default is the value used when the policy does not set the option
+	Default string `json:"default,omitempty"`
+
+	// Kind is "enum", "string" or "list"
+	Kind string `json:"kind"`
+
+	// Summary describes the option
+	Summary string `json:"summary"`
+}
+
+// Meta is what every rule declares about itself
+type Meta struct {
+	ID            string
+	Risk          policy.Risk
+	DefaultAction policy.Action
+	Summary       string
+	// Subscribes are the directive names the rule wants to see; nil means every statement
+	Subscribes []string
+	CWE        string
+	Options    []Option
+}
+
+// DocsURL returns the rule's docs page
+func (m Meta) DocsURL() string {
+	return DocsBaseURL + m.ID + ".md"
+}
+
+// Rule checks a config. Statement is called for each statement the rule subscribes to, in file order, then Finish once.
+type Rule interface {
+	Meta() Meta
+	Statement(c *Context, n *Node)
+	Finish(c *Context)
+}
+
+// IncludeFilter is implemented by rules that decide whether the files of an include directive may be read
+type IncludeFilter interface {
+	MayFollow(c *Context, n *Node, file string) bool
+}
+
+// Finding is one rule violation
+type Finding struct {
+	RuleID  string        `json:"rule_id"`
+	Risk    policy.Risk   `json:"risk"`
+	Action  policy.Action `json:"action"`
+	Message string        `json:"message"`
+	File    string        `json:"file"`
+	Line    int           `json:"line"`
+	DocsURL string        `json:"docs_url"`
+}
+
+// Node is a statement in the config tree, with included files expanded under their include directive
+type Node struct {
+	*nginxconfig.Statement
+
+	// Parent is the enclosing block or include directive, nil at the top level
+	Parent *Node
+
+	// Children are the statements of a block, or of the files an include directive read
+	Children []*Node
+
+	// IncludedFiles are the files an include directive read, in order
+	IncludedFiles []string
+
+	// InValueBlock is true for entries of map, geo, types, split_clients and charset_map blocks
+	InValueBlock bool
+
+	// CaptureContextOnly is true for statements from capture context files, which are not checked
+	CaptureContextOnly bool
+}
+
+// BlockPath returns the names of the blocks enclosing the node, outermost first, starting with the input context.
+// include directives are not blocks and do not appear.
+func (n *Node) BlockPath(root []string) []string {
+	names := []string{}
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Name() != "include" {
+			names = append(names, p.Name())
+		}
+	}
+	path := append([]string{}, root...)
+	for i := len(names) - 1; i >= 0; i-- {
+		path = append(path, names[i])
+	}
+	return path
+}
+
+// Enclosing returns the nearest enclosing block with the given name, or nil
+func (n *Node) Enclosing(name string) *Node {
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Name() == name {
+			return p
+		}
+	}
+	return nil
+}
+
+// Config is the expanded config a check sees
+type Config struct {
+	// Nodes are the top-level statements of the entry file
+	Nodes []*Node
+
+	// CaptureContext are the top-level statements of the capture context files
+	CaptureContext []*Node
+
+	// Files are every file read, in the order read
+	Files []string
+
+	// Entry is the entry file
+	Entry string
+
+	// Root is the block path of the entry file's top level, from Input.Context
+	Root []string
+
+	// ConfRoot is the directory relative paths resolve against
+	ConfRoot string
+}
+
+// Walk calls fn for every node in file order, including included files, depth first. It skips capture context nodes.
+func (c *Config) Walk(fn func(n *Node)) {
+	var walk func(nodes []*Node)
+	walk = func(nodes []*Node) {
+		for _, n := range nodes {
+			fn(n)
+			walk(n.Children)
+		}
+	}
+	walk(c.Nodes)
+}
+
+// WalkAll is Walk that also visits capture context nodes
+func (c *Config) WalkAll(fn func(n *Node)) {
+	c.Walk(fn)
+	var walk func(nodes []*Node)
+	walk = func(nodes []*Node) {
+		for _, n := range nodes {
+			fn(n)
+			walk(n.Children)
+		}
+	}
+	walk(c.CaptureContext)
+}
+
+// Context is what a rule sees during a check
+type Context struct {
+	Config *Config
+	Policy *policy.Policy
+	Paths  paths.Checker
+
+	// Data is shared state rules compute once, keyed by name
+	Data map[string]any
+
+	rule     Rule
+	action   policy.Action
+	findings []Finding
+}
+
+// NewContext returns a context for one check
+func NewContext(config *Config, p *policy.Policy, checker paths.Checker) *Context {
+	return &Context{Config: config, Policy: p, Paths: checker, Data: map[string]any{}}
+}
+
+// Use sets the rule and action findings are reported for
+func (c *Context) Use(rule Rule, action policy.Action) {
+	c.rule = rule
+	c.action = action
+}
+
+// Report records a finding for the current rule at a node
+func (c *Context) Report(n *Node, format string, args ...any) {
+	file, line := c.Config.Entry, 0
+	if n != nil {
+		file, line = n.File, n.Line
+	}
+	c.ReportAt(file, line, format, args...)
+}
+
+// ReportAt records a finding for the current rule at a file and line
+func (c *Context) ReportAt(file string, line int, format string, args ...any) {
+	meta := c.rule.Meta()
+	c.findings = append(c.findings, Finding{
+		RuleID:  meta.ID,
+		Risk:    meta.Risk,
+		Action:  c.action,
+		Message: fmt.Sprintf(format, args...),
+		File:    file,
+		Line:    line,
+		DocsURL: meta.DocsURL(),
+	})
+}
+
+// Option returns a rule option from the policy, or the option's default
+func (c *Context) Option(name string) string {
+	meta := c.rule.Meta()
+	if config, ok := c.Policy.Rules[meta.ID]; ok {
+		if value, ok := config.Options[name]; ok {
+			return fmt.Sprint(value)
+		}
+	}
+	for _, option := range meta.Options {
+		if option.Name == name {
+			return option.Default
+		}
+	}
+	return ""
+}
+
+// ListOption returns a list rule option from the policy, or nil
+func (c *Context) ListOption(name string) []string {
+	config, ok := c.Policy.Rules[c.rule.Meta().ID]
+	if !ok {
+		return nil
+	}
+	values, ok := config.Options[name].([]any)
+	if !ok {
+		return nil
+	}
+	list := make([]string, 0, len(values))
+	for _, value := range values {
+		list = append(list, fmt.Sprint(value))
+	}
+	return list
+}
+
+// Findings returns the findings recorded so far, sorted by file, line and rule
+func (c *Context) Findings() []Finding {
+	findings := append([]Finding{}, c.findings...)
+	sort.SliceStable(findings, func(i, j int) bool {
+		a, b := findings[i], findings[j]
+		if a.File != b.File {
+			return a.File < b.File
+		}
+		if a.Line != b.Line {
+			return a.Line < b.Line
+		}
+		return a.RuleID < b.RuleID
+	})
+	return findings
+}
+
+// EffectiveAction returns a rule's action under a policy: the policy's setting or the rule's default, forced to
+// refuse when the rule's risk is above the policy's max_risk, unless it is off
+func EffectiveAction(meta Meta, p *policy.Policy) policy.Action {
+	action := meta.DefaultAction
+	if config, ok := p.Rules[meta.ID]; ok && config.Action != "" {
+		action = config.Action
+	}
+	if action == policy.ActionOff {
+		return action
+	}
+	if p.MaxRisk != "" && meta.Risk.Level() > p.MaxRisk.Level() {
+		return policy.ActionRefuse
+	}
+	return action
+}
+
+// ValidatePolicy checks the policy's rule settings against a catalog: known rule IDs, options and option values
+func ValidatePolicy(p *policy.Policy, catalog []Rule) error {
+	byID := map[string]Meta{}
+	for _, rule := range catalog {
+		byID[rule.Meta().ID] = rule.Meta()
+	}
+
+	errs := []string{}
+	ids := make([]string, 0, len(p.Rules))
+	for id := range p.Rules {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		meta, ok := byID[id]
+		if !ok {
+			errs = append(errs, fmt.Sprintf("rules.%s is not a known rule", id))
+			continue
+		}
+		for name, value := range p.Rules[id].Options {
+			option, ok := findOption(meta, name)
+			if !ok {
+				errs = append(errs, fmt.Sprintf("rules.%s.%s is not an option of the rule", id, name))
+				continue
+			}
+			if err := checkOptionValue(option, value); err != nil {
+				errs = append(errs, fmt.Sprintf("rules.%s.%s: %v", id, name, err))
+			}
+		}
+	}
+
+	if len(errs) > 0 {
+		return fmt.Errorf("invalid policy:\n  %s", strings.Join(errs, "\n  "))
+	}
+	return nil
+}
+
+// findOption returns a rule's option by name
+func findOption(meta Meta, name string) (Option, bool) {
+	for _, option := range meta.Options {
+		if option.Name == name {
+			return option, true
+		}
+	}
+	return Option{}, false
+}
+
+// checkOptionValue checks a policy value against an option's kind and allowed values
+func checkOptionValue(option Option, value any) error {
+	switch option.Kind {
+	case "list":
+		if _, ok := value.([]any); !ok {
+			return fmt.Errorf("must be a list")
+		}
+		return nil
+	case "enum":
+		s, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("must be one of %s", strings.Join(option.Values, ", "))
+		}
+		for _, allowed := range option.Values {
+			if s == allowed {
+				return nil
+			}
+		}
+		return fmt.Errorf("must be one of %s, got %q", strings.Join(option.Values, ", "), s)
+	default:
+		if _, ok := value.(string); !ok {
+			return fmt.Errorf("must be a string")
+		}
+		return nil
+	}
+}

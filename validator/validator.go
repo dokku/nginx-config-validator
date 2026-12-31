@@ -1,0 +1,344 @@
+// Package validator checks an nginx config, or a fragment of one, against a policy.
+package validator
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"strings"
+
+	nginxconfig "github.com/dokku/nginx-config-parser"
+	"github.com/dokku/nginx-config-validator/paths"
+	"github.com/dokku/nginx-config-validator/policy"
+	"github.com/dokku/nginx-config-validator/rules"
+)
+
+// Limits bound how much a check reads
+type Limits struct {
+	MaxFiles        int
+	MaxBytes        int64
+	MaxIncludeDepth int
+}
+
+// DefaultLimits are the limits Check uses
+var DefaultLimits = Limits{MaxFiles: 1000, MaxBytes: 16 << 20, MaxIncludeDepth: 10}
+
+// Contexts are the values Input.Context accepts
+var Contexts = []string{"main", "http", "server", "location", "stream", "stream.server"}
+
+// Input is what to check
+type Input struct {
+	// FS is the filesystem, rooted at /; usually os.DirFS("/")
+	FS fs.FS
+
+	// Entry is the absolute path of the config or fragment
+	Entry string
+
+	// Context is "main" for a full config, or the parent block of a fragment
+	Context string
+
+	// ConfRoot is the absolute directory relative include and read paths resolve against
+	ConfRoot string
+
+	// CaptureContext are other files whose regexes set captures for this one, without being checked themselves
+	CaptureContext []string
+}
+
+// Finding is one rule violation
+type Finding = rules.Finding
+
+// Report is the result of a check
+type Report struct {
+	// Allowed is true when no finding has the action refuse
+	Allowed bool `json:"allowed"`
+
+	// Findings are sorted by file and line
+	Findings []Finding `json:"findings"`
+}
+
+// LoadPolicy reads a policy and validates it, including its rule settings against the built-in rules
+func LoadPolicy(r io.Reader) (*policy.Policy, error) {
+	p, err := policy.Load(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := rules.ValidatePolicy(p, rules.Catalog()); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// Check checks a config against a policy with the built-in rules. An error means the check could not finish, and
+// callers must treat it as not allowed.
+func Check(ctx context.Context, in Input, p *policy.Policy) (*Report, error) {
+	return CheckWith(ctx, in, p, rules.Catalog(), DefaultLimits)
+}
+
+// CheckWith is Check with a given set of rules and limits
+func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.Rule, limits Limits) (*Report, error) {
+	if p == nil {
+		return nil, errors.New("no policy")
+	}
+	if err := p.Validate(); err != nil {
+		return nil, err
+	}
+	if err := rules.ValidatePolicy(p, catalog); err != nil {
+		return nil, err
+	}
+	if err := validateInput(in); err != nil {
+		return nil, err
+	}
+
+	checker := paths.Checker{FS: in.FS, Mode: paths.Mode(p.PathMode())}
+	if checker.Mode == paths.Resolve {
+		if _, ok := in.FS.(fs.ReadLinkFS); !ok {
+			return nil, errors.New("paths.check resolve needs a filesystem that implements io/fs.ReadLinkFS")
+		}
+	}
+
+	active := []rules.Rule{}
+	actions := map[string]policy.Action{}
+	for _, rule := range catalog {
+		action := rules.EffectiveAction(rule.Meta(), p)
+		if action == policy.ActionOff {
+			continue
+		}
+		active = append(active, rule)
+		actions[rule.Meta().ID] = action
+	}
+
+	config := &rules.Config{Entry: in.Entry, Root: rootBlocks(in.Context), ConfRoot: in.ConfRoot}
+	c := rules.NewContext(config, p, checker)
+
+	follow := func(n *rules.Node, file string) bool {
+		for _, rule := range active {
+			if filter, ok := rule.(rules.IncludeFilter); ok {
+				c.Use(rule, actions[rule.Meta().ID])
+				if !filter.MayFollow(c, n, file) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+
+	l := &loader{ctx: ctx, fsys: in.FS, confRoot: in.ConfRoot, limits: limits, follow: follow}
+	nodes, err := l.load(in.Entry, nil, false, 0, map[string]bool{})
+	if err != nil {
+		return nil, err
+	}
+	config.Nodes = nodes
+	for _, file := range in.CaptureContext {
+		nodes, err := l.load(file, nil, true, 0, map[string]bool{})
+		if err != nil {
+			return nil, err
+		}
+		config.CaptureContext = append(config.CaptureContext, nodes...)
+	}
+	config.Files = l.files
+
+	for _, rule := range active {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		c.Use(rule, actions[rule.Meta().ID])
+		subscribed := subscriptions(rule.Meta())
+		config.Walk(func(n *rules.Node) {
+			if subscribed == nil || subscribed[n.Name()] {
+				rule.Statement(c, n)
+			}
+		})
+		rule.Finish(c)
+	}
+
+	findings := c.Findings()
+	report := &Report{Allowed: true, Findings: findings}
+	for _, finding := range findings {
+		if finding.Action == policy.ActionRefuse {
+			report.Allowed = false
+		}
+	}
+	return report, nil
+}
+
+// subscriptions returns a set of the directive names a rule subscribes to, or nil for every statement
+func subscriptions(meta rules.Meta) map[string]bool {
+	if meta.Subscribes == nil {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, name := range meta.Subscribes {
+		set[name] = true
+	}
+	return set
+}
+
+// validateInput checks the input's fields
+func validateInput(in Input) error {
+	if in.FS == nil {
+		return errors.New("no filesystem")
+	}
+	if !strings.HasPrefix(in.Entry, "/") {
+		return fmt.Errorf("the entry file %q must be an absolute path", in.Entry)
+	}
+	if in.ConfRoot != "" && !strings.HasPrefix(in.ConfRoot, "/") {
+		return fmt.Errorf("the conf root %q must be an absolute path", in.ConfRoot)
+	}
+	for _, file := range in.CaptureContext {
+		if !strings.HasPrefix(file, "/") {
+			return fmt.Errorf("the capture context file %q must be an absolute path", file)
+		}
+	}
+	for _, context := range Contexts {
+		if in.Context == context || in.Context == "" {
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown context %q, expected one of %s", in.Context, strings.Join(Contexts, ", "))
+}
+
+// rootBlocks returns the block path of a fragment's top level
+func rootBlocks(context string) []string {
+	switch context {
+	case "", "main":
+		return []string{}
+	case "server":
+		return []string{"http", "server"}
+	case "location":
+		return []string{"http", "server", "location"}
+	case "stream.server":
+		return []string{"stream", "server"}
+	default:
+		return []string{context}
+	}
+}
+
+// loader reads config files through the filesystem within the limits and expands includes
+type loader struct {
+	ctx      context.Context
+	fsys     fs.FS
+	confRoot string
+	limits   Limits
+	follow   func(n *rules.Node, file string) bool
+	files    []string
+	bytes    int64
+}
+
+// load reads and parses one file and expands its includes. stack holds the files being read, to find cycles.
+func (l *loader) load(file string, parent *rules.Node, captureOnly bool, depth int, stack map[string]bool) ([]*rules.Node, error) {
+	if err := l.ctx.Err(); err != nil {
+		return nil, err
+	}
+	if stack[file] {
+		return nil, fmt.Errorf("include cycle at %s", file)
+	}
+
+	data, err := l.read(file)
+	if err != nil {
+		return nil, err
+	}
+
+	statements, err := nginxconfig.Parse(data, file)
+	if err != nil {
+		return nil, err
+	}
+
+	stack[file] = true
+	defer delete(stack, file)
+
+	inValue := parent != nil && parent.InValueBlock
+	return l.nodes(statements, parent, inValue, captureOnly, depth, stack)
+}
+
+// nodes builds the tree for parsed statements, expanding includes
+func (l *loader) nodes(statements []*nginxconfig.Statement, parent *rules.Node, inValue bool, captureOnly bool, depth int, stack map[string]bool) ([]*rules.Node, error) {
+	nodes := make([]*rules.Node, 0, len(statements))
+	for _, statement := range statements {
+		n := &rules.Node{Statement: statement, Parent: parent, InValueBlock: inValue, CaptureContextOnly: captureOnly}
+		nodes = append(nodes, n)
+
+		if statement.IsBlock {
+			childInValue := inValue || nginxconfig.IsValueBlock(statement.Name())
+			children, err := l.nodes(statement.Block, n, childInValue, captureOnly, depth, stack)
+			if err != nil {
+				return nil, err
+			}
+			n.Children = children
+			continue
+		}
+
+		if statement.Name() != "include" || len(statement.Args()) != 1 {
+			continue
+		}
+
+		files, err := nginxconfig.IncludeFilesFS(l.fsys, statement.Args()[0], l.confRoot)
+		if err != nil {
+			continue
+		}
+		for _, file := range files {
+			if !l.follow(n, file) {
+				continue
+			}
+			if depth+1 > l.limits.MaxIncludeDepth {
+				return nil, fmt.Errorf("includes are nested more than %d deep at %s:%d", l.limits.MaxIncludeDepth, statement.File, statement.Line)
+			}
+			children, err := l.load(file, n, captureOnly, depth+1, stack)
+			if err != nil {
+				return nil, err
+			}
+			n.IncludedFiles = append(n.IncludedFiles, file)
+			n.Children = append(n.Children, children...)
+		}
+	}
+	return nodes, nil
+}
+
+// read returns a regular file's contents within the file and byte limits
+func (l *loader) read(file string) ([]byte, error) {
+	if len(l.files) >= l.limits.MaxFiles {
+		return nil, fmt.Errorf("the config reads more than %d files", l.limits.MaxFiles)
+	}
+
+	fsPath, err := nginxconfig.FSPath(file)
+	if err != nil {
+		return nil, err
+	}
+	info, err := fs.Stat(l.fsys, fsPath)
+	if err != nil {
+		return nil, readError(file, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", file)
+	}
+	if l.bytes+info.Size() > l.limits.MaxBytes {
+		return nil, fmt.Errorf("the config is larger than %d bytes", l.limits.MaxBytes)
+	}
+
+	f, err := l.fsys.Open(fsPath)
+	if err != nil {
+		return nil, readError(file, err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, l.limits.MaxBytes-l.bytes+1))
+	if err != nil {
+		return nil, readError(file, err)
+	}
+	if l.bytes+int64(len(data)) > l.limits.MaxBytes {
+		return nil, fmt.Errorf("the config is larger than %d bytes", l.limits.MaxBytes)
+	}
+
+	l.bytes += int64(len(data))
+	l.files = append(l.files, file)
+	return data, nil
+}
+
+// readError names the nginx path of a file that could not be read, without the filesystem's own path for it
+func readError(file string, err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return fmt.Errorf("unable to read %s: %w", file, pathErr.Err)
+	}
+	return fmt.Errorf("unable to read %s: %w", file, err)
+}

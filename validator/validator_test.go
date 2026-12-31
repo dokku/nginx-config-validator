@@ -1,0 +1,216 @@
+package validator
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/dokku/nginx-config-validator/policy"
+	"github.com/dokku/nginx-config-validator/rules"
+)
+
+// recordRule records every statement it sees and refuses directives named "refuse_me"
+type recordRule struct {
+	seen     *[]string
+	refuseIn string
+}
+
+func (r recordRule) Meta() rules.Meta {
+	return rules.Meta{ID: "record", Risk: policy.RiskHigh, DefaultAction: policy.ActionRefuse, Summary: "records statements"}
+}
+
+func (r recordRule) Statement(c *rules.Context, n *rules.Node) {
+	*r.seen = append(*r.seen, fmt.Sprintf("%s:%s", strings.Join(n.BlockPath(c.Config.Root), "/"), n.Name()))
+	if n.Name() == "refuse_me" {
+		c.Report(n, "refused")
+	}
+}
+
+func (r recordRule) Finish(c *rules.Context) {}
+
+func (r recordRule) MayFollow(c *rules.Context, n *rules.Node, file string) bool {
+	return r.refuseIn == "" || !strings.Contains(file, r.refuseIn)
+}
+
+func writeFiles(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range files {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func check(t *testing.T, root string, in Input, rule recordRule, limits Limits) (*Report, error) {
+	t.Helper()
+	in.FS = os.DirFS("/")
+	if in.ConfRoot == "" {
+		in.ConfRoot = root
+	}
+	return CheckWith(context.Background(), in, &policy.Policy{Version: 1}, []rules.Rule{rule}, limits)
+}
+
+func TestCheckExpandsIncludes(t *testing.T) {
+	root := writeFiles(t, map[string]string{
+		"app.conf":         "server {\n  include conf.d/*.conf;\n  location / { refuse_me; }\n}\n",
+		"conf.d/a.conf":    "location /a { root /srv; }\n",
+		"conf.d/b.conf":    "map $uri $x { include map.d/x.map; }\n",
+		"map.d/x.map":      "/a 1;\n",
+		"conf.d/.hid.conf": "hidden;\n",
+	})
+
+	seen := []string{}
+	report, err := check(t, root, Input{Entry: filepath.Join(root, "app.conf"), Context: "http"}, recordRule{seen: &seen}, DefaultLimits)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+
+	want := []string{
+		"http:server", "http/server:include", "http/server:location", "http/server/location:root",
+		"http/server:map", "http/server/map:include", "http/server/map:/a", "http/server:location", "http/server/location:refuse_me",
+	}
+	if strings.Join(seen, ",") != strings.Join(want, ",") {
+		t.Errorf("seen %v\nwant %v", seen, want)
+	}
+	if report.Allowed || len(report.Findings) != 1 || report.Findings[0].Line != 3 {
+		t.Errorf("unexpected report %+v", report)
+	}
+}
+
+func TestCheckMarksValueBlockEntries(t *testing.T) {
+	root := writeFiles(t, map[string]string{"app.conf": "map $uri $x { include m.map; }\n", "m.map": "/a 1;\n"})
+	var entry *rules.Node
+	rule := inspectRule{fn: func(n *rules.Node) {
+		if n.Name() == "/a" {
+			entry = n
+		}
+	}}
+	_, err := CheckWith(context.Background(), Input{FS: os.DirFS("/"), Entry: filepath.Join(root, "app.conf"), ConfRoot: root, Context: "http"},
+		&policy.Policy{Version: 1}, []rules.Rule{rule}, DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry == nil || !entry.InValueBlock {
+		t.Errorf("map entries from an included file should be marked as value block entries: %+v", entry)
+	}
+}
+
+type inspectRule struct{ fn func(n *rules.Node) }
+
+func (r inspectRule) Meta() rules.Meta {
+	return rules.Meta{ID: "inspect", Risk: policy.RiskLow, DefaultAction: policy.ActionWarn, Summary: "inspects"}
+}
+func (r inspectRule) Statement(c *rules.Context, n *rules.Node) { r.fn(n) }
+func (r inspectRule) Finish(c *rules.Context)                   {}
+
+func TestCheckFollowsOnlyAllowedIncludes(t *testing.T) {
+	root := writeFiles(t, map[string]string{"app.conf": "include secret/*.conf;\n", "secret/x.conf": "this is { not valid"})
+	seen := []string{}
+	if _, err := check(t, root, Input{Entry: filepath.Join(root, "app.conf"), Context: "http"}, recordRule{seen: &seen, refuseIn: "secret"}, DefaultLimits); err != nil {
+		t.Fatalf("a refused include must not be read: %v", err)
+	}
+}
+
+func TestCheckFailures(t *testing.T) {
+	root := writeFiles(t, map[string]string{
+		"cycle.conf":    "include cycle.conf;\n",
+		"broken.conf":   "server {\n",
+		"deep.conf":     "include deep1.conf;\n",
+		"deep1.conf":    "include deep2.conf;\n",
+		"deep2.conf":    "x;\n",
+		"big.conf":      strings.Repeat("x;\n", 100),
+		"many.conf":     "include many.d/*.conf;\n",
+		"many.d/a.conf": "x;\n",
+		"many.d/b.conf": "x;\n",
+	})
+	if err := os.Mkdir(filepath.Join(root, "dir.conf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(root, "pipe.conf"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := map[string]struct {
+		entry  string
+		limits Limits
+	}{
+		"missing":     {"missing.conf", DefaultLimits},
+		"cycle":       {"cycle.conf", DefaultLimits},
+		"parse error": {"broken.conf", DefaultLimits},
+		"directory":   {"dir.conf", DefaultLimits},
+		"named pipe":  {"pipe.conf", DefaultLimits},
+		"depth":       {"deep.conf", Limits{MaxFiles: 10, MaxBytes: 1 << 20, MaxIncludeDepth: 1}},
+		"bytes":       {"big.conf", Limits{MaxFiles: 10, MaxBytes: 100, MaxIncludeDepth: 10}},
+		"files":       {"many.conf", Limits{MaxFiles: 2, MaxBytes: 1 << 20, MaxIncludeDepth: 10}},
+	}
+	for name, tc := range cases {
+		seen := []string{}
+		if _, err := check(t, root, Input{Entry: filepath.Join(root, tc.entry), Context: "http"}, recordRule{seen: &seen}, tc.limits); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestCheckRefusesBadInput(t *testing.T) {
+	root := writeFiles(t, map[string]string{"app.conf": "x;\n"})
+	seen := []string{}
+	for name, in := range map[string]Input{
+		"relative entry":     {Entry: "app.conf", Context: "http"},
+		"unknown context":    {Entry: filepath.Join(root, "app.conf"), Context: "upstream"},
+		"relative conf root": {Entry: filepath.Join(root, "app.conf"), Context: "http", ConfRoot: "conf"},
+	} {
+		if _, err := check(t, root, in, recordRule{seen: &seen}, DefaultLimits); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := CheckWith(ctx, Input{FS: os.DirFS("/"), Entry: filepath.Join(root, "app.conf")}, &policy.Policy{Version: 1}, nil, DefaultLimits); err == nil {
+		t.Error("expected a cancelled context to fail the check")
+	}
+}
+
+func TestCheckCaptureContextIsNotChecked(t *testing.T) {
+	root := writeFiles(t, map[string]string{"app.conf": "x;\n", "other.conf": "refuse_me;\n"})
+	seen := []string{}
+	report, err := check(t, root, Input{Entry: filepath.Join(root, "app.conf"), Context: "http", CaptureContext: []string{filepath.Join(root, "other.conf")}}, recordRule{seen: &seen}, DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.Allowed {
+		t.Errorf("capture context statements are not checked: %+v", report)
+	}
+}
+
+func TestCheckOffRulesDoNotRun(t *testing.T) {
+	root := writeFiles(t, map[string]string{"app.conf": "refuse_me;\n"})
+	seen := []string{}
+	p := &policy.Policy{Version: 1, Rules: map[string]policy.RuleConfig{"record": {Action: policy.ActionOff}}}
+	report, err := CheckWith(context.Background(), Input{FS: os.DirFS("/"), Entry: filepath.Join(root, "app.conf"), ConfRoot: root}, p, []rules.Rule{recordRule{seen: &seen}}, DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.Allowed || len(seen) != 0 {
+		t.Errorf("an off rule must not run: %+v %v", report, seen)
+	}
+}
+
+func TestLoadPolicyRefusesUnknownRules(t *testing.T) {
+	if _, err := LoadPolicy(strings.NewReader("version: 1\nrules:\n  no-such-rule: {action: off}\n")); err == nil {
+		t.Error("expected an unknown rule to be refused")
+	}
+}

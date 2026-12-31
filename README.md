@@ -1,0 +1,112 @@
+# nginx-config-validator
+
+Checks an nginx config, or a fragment of one, against a policy, as a Go SDK and a CLI.
+
+It decides whether a config is allowed by the policy. It does not decide whether nginx accepts the config, and it never runs nginx. Configs are parsed with [nginx-config-parser](https://github.com/dokku/nginx-config-parser).
+
+This is early work. The SDK, CLI, policy loading, file access and output formats are in place, but there are no rules yet, so every config that parses is allowed.
+
+## Install
+
+```shell
+go install github.com/dokku/nginx-config-validator/cmd/nginx-config-validator@latest
+```
+
+## CLI
+
+```shell
+nginx-config-validator check --policy policy.yml [--context BLOCK] [--conf-root DIR] [--capture-context FILE]... [--format text|json|sarif|github] FILE
+nginx-config-validator rules [--format text|json]
+```
+
+`check` reads the file and every file it includes, then checks them against the policy.
+
+- `--context` is the block the file's top level sits in: `main` for a full config (the default), or `http`, `server`, `location`, `stream` or `stream.server` for a fragment.
+- `--conf-root` is the directory relative paths resolve against, as nginx's prefix conf directory. It defaults to the file's directory.
+- `--capture-context` names other files whose regexes set captures for this one. They are read but not checked.
+- `--quiet` hides everything but findings and errors.
+
+Exit codes:
+
+| Code | Meaning |
+|---|---|
+| 0 | Allowed |
+| 1 | Refused by the policy, or an unexpected error |
+| 2 | Invalid flags or arguments |
+| 3 | The check could not finish: an invalid policy, an unreadable file, a parse error or a limit reached |
+
+Every code other than 0 means the config is not allowed. To tell a refusal from an unexpected error, use `--format json`, whose output has an `allowed` field and is only printed when the check finished.
+
+## SDK
+
+```go
+p, err := validator.LoadPolicy(policyFile)
+if err != nil {
+    return err
+}
+
+report, err := validator.Check(ctx, validator.Input{
+    FS:       os.DirFS("/"),
+    Entry:    "/etc/nginx/conf.d/app.conf",
+    Context:  "http",
+    ConfRoot: "/etc/nginx",
+}, p)
+if err != nil {
+    // the check could not finish: treat the config as not allowed
+    return err
+}
+if !report.Allowed {
+    // report.Findings lists why
+}
+```
+
+An error from `Check` means the check could not finish, and callers must treat it as not allowed.
+
+## File access
+
+Files are read only through the given `fs.FS`, using absolute nginx paths from its root. Include globs are expanded with the parser's `IncludeFilesFS`, so they follow nginx's rules.
+
+- Only regular files are read. A directory, named pipe or device is an error.
+- Includes may nest 10 deep, and a cycle is an error.
+- A check reads at most 1000 files and 16 MiB in total.
+
+With `paths.check: resolve`, the default, symlinks are followed through the filesystem, which must implement `io/fs.ReadLinkFS`. `os.DirFS` does. Link targets are read from the root of the filesystem, which matches nginx only when the filesystem is rooted at `/`. With `paths.check: lexical`, paths are compared as cleaned text, for configs whose files live inside another filesystem, such as a container.
+
+## Policy
+
+A policy is a YAML or JSON file with `version: 1`. Unknown keys are errors, and every directory must be absolute.
+
+```yaml
+version: 1
+max_risk: high
+paths:
+  check: resolve
+  serve: [/var/www]
+  log: [/var/log/nginx]
+  include: [/etc/nginx]
+rules:
+  some-rule:
+    action: warn
+```
+
+Each rule has a default action of `refuse`, `warn` or `off`, which `rules.<id>.action` changes. `max_risk` makes every rule above that risk refuse, unless it is `off`. `nginx-config-validator rules --format json` lists the rules with their options.
+
+## Directive tables
+
+`directives/table.gen.go` lists every directive defined in nginx from 1.18.0 to the latest release, and in the third-party modules OpenResty bundles, plus njs. It is generated from the `ngx_command_t` arrays in their C source, following the approach of [nginx-go-crossplane](https://github.com/nginxinc/nginx-go-crossplane). Each entry has its module, the blocks it is allowed in, its argument flags, the C function that reads it, and the nginx versions that define it.
+
+To regenerate it:
+
+```shell
+go generate ./directives
+```
+
+## What it does not cover
+
+- Whether nginx accepts the config. Run `nginx -t` for that.
+- What a config does at runtime.
+- Directives from modules outside the tables.
+
+## License
+
+MIT

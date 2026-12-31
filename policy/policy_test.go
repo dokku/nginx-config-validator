@@ -1,0 +1,128 @@
+package policy
+
+import (
+	"strings"
+	"testing"
+)
+
+const fullPolicy = `version: 1
+nginx:
+  min: 1.18.0
+  max: latest
+  modules: [core, http_ssl, http_v2, lua]
+max_risk: high
+paths:
+  check: resolve
+  serve: [/var/lib/dokku/data/nginx-vhosts/dokku-errors]
+  read: []
+  log: [/var/log/nginx]
+  cache: []
+  include: [/etc/nginx]
+allow:
+  scripting: false
+  variable_paths: false
+  unix_sockets: false
+deny:
+  modules: [perl]
+  directives: []
+domains:
+  allow: [app.example.com, "*.app.example.com"]
+  allow_regex: false
+  allow_catch_all: false
+listen:
+  ports: [80, 443]
+  addresses: []
+  allow_params: [ssl, http2, quic]
+names:
+  prefix: app-
+limits:
+  zones: {proxy_cache_path: 64m, limit_req_zone: 16m, limit_conn_zone: 16m, ssl_session_cache: 32m}
+  zones_total: 128m
+  sizes: {client_max_body_size: 100m, proxy_buffers: 4m, max_size: 1g}
+  cache_max_size_total: 2g
+  timeouts: {proxy_read_timeout: {min: 1s, max: 1h}}
+upstreams:
+  allow: []
+  hostnames: list
+  hostname_list: [api.example.com]
+  resolvers: []
+tls:
+  min: TLSv1.2
+  require_upstream_verify: true
+  parent_protocols: []
+rules:
+  read-path: {mode: caller-readable}
+  location-path-charset: {action: off}
+  value-blocklist: {action: off, words: []}
+custom_rules:
+  - id: custom-no-server-tokens-on
+    risk: low
+    action: warn
+    directives: [server_tokens]
+    message: server_tokens should be off
+    expr: args[0] == "on"
+`
+
+func TestLoadThePlanExample(t *testing.T) {
+	p, err := Load(strings.NewReader(fullPolicy))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if p.Rules["read-path"].Options["mode"] != "caller-readable" {
+		t.Errorf("rule options not read: %#v", p.Rules["read-path"])
+	}
+	if p.Rules["location-path-charset"].Action != ActionOff {
+		t.Errorf("rule action not read: %#v", p.Rules["location-path-charset"])
+	}
+	if p.Limits.Timeouts["proxy_read_timeout"].Max != "1h" {
+		t.Errorf("timeouts not read: %#v", p.Limits.Timeouts)
+	}
+}
+
+func TestLoadJSON(t *testing.T) {
+	p, err := Load(strings.NewReader(`{"version": 1, "paths": {"serve": ["/srv"]}, "rules": {"serve-path": {"mode": "paths"}}}`))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(p.Paths.Serve) != 1 || p.Rules["serve-path"].Options["mode"] != "paths" {
+		t.Errorf("JSON not read: %#v", p)
+	}
+}
+
+func TestLoadRefusesInvalidPolicies(t *testing.T) {
+	cases := map[string]string{
+		"empty":                 "",
+		"wrong version":         "version: 2\n",
+		"unknown key":           "version: 1\nunknown: true\n",
+		"unknown nested key":    "version: 1\npaths:\n  serve_dirs: [/srv]\n",
+		"relative directory":    "version: 1\npaths:\n  serve: [srv]\n",
+		"bad max_risk":          "version: 1\nmax_risk: severe\n",
+		"bad size":              "version: 1\nlimits:\n  zones_total: 12q\n",
+		"bad time":              "version: 1\nlimits:\n  timeouts: {proxy_read_timeout: {max: soon}}\n",
+		"distro with versions":  "version: 1\nnginx:\n  distro: ubuntu-22.04\n  min: 1.18.0\n",
+		"bad version":           "version: 1\nnginx:\n  min: one\n",
+		"bad action":            "version: 1\nrules:\n  serve-path: {action: block}\n",
+		"bad CIDR":              "version: 1\nupstreams:\n  allow: [10.0.0.0]\n",
+		"bad hostnames mode":    "version: 1\nupstreams:\n  hostnames: some\n",
+		"bad tls":               "version: 1\ntls:\n  min: TLSv2\n",
+		"bad port":              "version: 1\nlisten:\n  ports: [0]\n",
+		"custom rule id":        "version: 1\ncustom_rules:\n  - {id: mine, risk: low, action: warn, expr: 'true'}\n",
+		"two documents":         "version: 1\n---\nversion: 1\n",
+		"custom rule no expr":   "version: 1\ncustom_rules:\n  - {id: custom-x, risk: low, action: warn}\n",
+		"custom rule duplicate": "version: 1\ncustom_rules:\n  - {id: custom-x, risk: low, action: warn, expr: 'true'}\n  - {id: custom-x, risk: low, action: warn, expr: 'true'}\n",
+	}
+	for name, input := range cases {
+		if _, err := Load(strings.NewReader(input)); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestRiskLevel(t *testing.T) {
+	if !(RiskLow.Level() < RiskMedium.Level() && RiskMedium.Level() < RiskHigh.Level() && RiskHigh.Level() < RiskCritical.Level()) {
+		t.Error("risk levels out of order")
+	}
+	if Risk("severe").Level() != 0 {
+		t.Error("unknown risk should be level 0")
+	}
+}

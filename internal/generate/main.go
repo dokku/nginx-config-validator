@@ -1,0 +1,395 @@
+// Command generate writes the directive tables from the ngx_command_t arrays in nginx and module source code.
+//
+// It reads nginx from a git clone, every release tag from -since on, and each module from a git clone at its
+// checked-out commit:
+//
+//	go run ./internal/generate -nginx /src/nginx -module lua=/src/lua-nginx-module -out directives/table.gen.go
+package main
+
+import (
+	"bytes"
+	"flag"
+	"fmt"
+	"go/format"
+	"os"
+	"os/exec"
+	"path"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// moduleFlags collects repeated -module name=dir flags
+type moduleFlags []string
+
+func (m *moduleFlags) String() string     { return strings.Join(*m, ",") }
+func (m *moduleFlags) Set(v string) error { *m = append(*m, v); return nil }
+
+func main() {
+	nginxDir := flag.String("nginx", "", "git clone of nginx")
+	since := flag.String("since", "1.18.0", "oldest nginx release to read")
+	out := flag.String("out", "directives/table.gen.go", "file to write")
+	var modules moduleFlags
+	flag.Var(&modules, "module", "name=dir of a third-party module's git clone, repeatable")
+	flag.Parse()
+
+	if *nginxDir == "" {
+		fmt.Fprintln(os.Stderr, "-nginx is required")
+		os.Exit(2)
+	}
+
+	table, versions, err := readNginx(*nginxDir, *since)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
+	sources := []string{}
+	for _, spec := range modules {
+		name, dir, ok := strings.Cut(spec, "=")
+		if !ok {
+			fmt.Fprintf(os.Stderr, "invalid -module %q\n", spec)
+			os.Exit(2)
+		}
+		commit, err := readModule(table, name, dir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		sources = append(sources, fmt.Sprintf("%s at %s", name, commit))
+	}
+
+	code, err := render(table, versions, sources)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if err := os.WriteFile(*out, code, 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+// definition is one ngx_command_t entry
+type definition struct {
+	Name    string
+	Module  string
+	Flags   []string
+	Handler string
+}
+
+// key identifies a definition across versions
+func (d definition) key() string {
+	return d.Name + "\x00" + d.Module + "\x00" + strings.Join(d.Flags, "|") + "\x00" + d.Handler
+}
+
+// entry is a definition with the nginx versions that have it; versions is nil for third-party modules
+type entry struct {
+	definition
+	versions []string
+}
+
+// readNginx reads every release tag from since on and returns the definitions with the versions that have each
+func readNginx(dir string, since string) (map[string]*entry, []string, error) {
+	output, err := git(dir, "tag", "--list", "release-*")
+	if err != nil {
+		return nil, nil, err
+	}
+
+	minimum, err := parseVersion(since)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	tags := []string{}
+	for _, tag := range strings.Fields(output) {
+		version, err := parseVersion(strings.TrimPrefix(tag, "release-"))
+		if err != nil || compareVersions(version, minimum) < 0 {
+			continue
+		}
+		tags = append(tags, tag)
+	}
+	sort.Slice(tags, func(i, j int) bool {
+		a, _ := parseVersion(strings.TrimPrefix(tags[i], "release-"))
+		b, _ := parseVersion(strings.TrimPrefix(tags[j], "release-"))
+		return compareVersions(a, b) < 0
+	})
+	if len(tags) == 0 {
+		return nil, nil, fmt.Errorf("no release tags from %s on in %s", since, dir)
+	}
+
+	table := map[string]*entry{}
+	versions := []string{}
+	for _, tag := range tags {
+		version := strings.TrimPrefix(tag, "release-")
+		versions = append(versions, version)
+
+		files, err := git(dir, "ls-tree", "-r", "--name-only", tag, "src")
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, file := range strings.Fields(files) {
+			if !strings.HasSuffix(file, ".c") {
+				continue
+			}
+			source, err := git(dir, "show", tag+":"+file)
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, def := range parseCommands(source, moduleName(file)) {
+				existing, ok := table[def.key()]
+				if !ok {
+					existing = &entry{definition: def}
+					table[def.key()] = existing
+				}
+				if len(existing.versions) == 0 || existing.versions[len(existing.versions)-1] != version {
+					existing.versions = append(existing.versions, version)
+				}
+			}
+		}
+	}
+	return table, versions, nil
+}
+
+// readModule reads a third-party module at its checked-out commit and returns the commit
+func readModule(table map[string]*entry, name string, dir string) (string, error) {
+	commit, err := git(dir, "rev-parse", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	files, err := git(dir, "ls-files", "*.c")
+	if err != nil {
+		return "", err
+	}
+	for _, file := range strings.Fields(files) {
+		source, err := os.ReadFile(path.Join(dir, file))
+		if err != nil {
+			return "", err
+		}
+		for _, def := range parseCommands(string(source), name) {
+			if _, ok := table[def.key()]; !ok {
+				table[def.key()] = &entry{definition: def}
+			}
+		}
+	}
+	return strings.TrimSpace(commit), nil
+}
+
+// moduleName returns the module name for an nginx source file, such as http_ssl for src/http/modules/ngx_http_ssl_module.c
+func moduleName(file string) string {
+	base := strings.TrimSuffix(path.Base(file), ".c")
+	base = strings.TrimPrefix(base, "ngx_")
+	base = strings.TrimSuffix(base, "_module")
+	return base
+}
+
+var (
+	commandsArray = regexp.MustCompile(`ngx_command_t\s+\w+\s*\[\s*\]\s*=\s*\{`)
+	stringName    = regexp.MustCompile(`^ngx_string\(\s*"([^"]+)"\s*\)$`)
+	comments      = regexp.MustCompile(`(?s)/\*.*?\*/|//[^\n]*`)
+	preprocessor  = regexp.MustCompile(`(?m)^\s*#.*$`)
+)
+
+// parseCommands returns the entries of every ngx_command_t array in a C source file
+func parseCommands(source string, module string) []definition {
+	source = comments.ReplaceAllString(source, "")
+	source = preprocessor.ReplaceAllString(source, "")
+
+	definitions := []definition{}
+	for _, loc := range commandsArray.FindAllStringIndex(source, -1) {
+		body, ok := balanced(source[loc[1]-1:])
+		if !ok {
+			continue
+		}
+		for _, item := range topLevelBlocks(body) {
+			fields := splitTopLevel(item, ',')
+			if len(fields) < 3 {
+				continue
+			}
+			match := stringName.FindStringSubmatch(strings.TrimSpace(fields[0]))
+			if match == nil {
+				continue
+			}
+			flags := []string{}
+			for _, flag := range strings.Split(fields[1], "|") {
+				if flag = strings.TrimSpace(flag); flag != "" {
+					flags = append(flags, flag)
+				}
+			}
+			definitions = append(definitions, definition{
+				Name:    match[1],
+				Module:  module,
+				Flags:   flags,
+				Handler: strings.TrimSpace(fields[2]),
+			})
+		}
+	}
+	return definitions
+}
+
+// balanced returns the text inside the brace block that starts the string
+func balanced(text string) (string, bool) {
+	depth := 0
+	for i, ch := range text {
+		switch ch {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return text[1:i], true
+			}
+		}
+	}
+	return "", false
+}
+
+// topLevelBlocks returns the contents of each brace block at the top level of the text
+func topLevelBlocks(text string) []string {
+	blocks := []string{}
+	depth := 0
+	start := 0
+	for i, ch := range text {
+		switch ch {
+		case '{':
+			if depth == 0 {
+				start = i + 1
+			}
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				blocks = append(blocks, text[start:i])
+			}
+		}
+	}
+	return blocks
+}
+
+// splitTopLevel splits text on a separator outside parentheses and braces
+func splitTopLevel(text string, sep rune) []string {
+	parts := []string{}
+	depth := 0
+	start := 0
+	for i, ch := range text {
+		switch ch {
+		case '(', '{':
+			depth++
+		case ')', '}':
+			depth--
+		case sep:
+			if depth == 0 {
+				parts = append(parts, text[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(parts, text[start:])
+}
+
+// git runs a git command in a directory and returns its output
+func git(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	output, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, stderr.String())
+	}
+	return string(output), nil
+}
+
+// parseVersion parses a dotted version
+func parseVersion(value string) ([]int, error) {
+	parts := strings.Split(value, ".")
+	version := make([]int, len(parts))
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return nil, fmt.Errorf("invalid version %q", value)
+		}
+		version[i] = n
+	}
+	return version, nil
+}
+
+// compareVersions compares two dotted versions
+func compareVersions(a []int, b []int) int {
+	for i := 0; i < len(a) || i < len(b); i++ {
+		var x, y int
+		if i < len(a) {
+			x = a[i]
+		}
+		if i < len(b) {
+			y = b[i]
+		}
+		if x != y {
+			if x < y {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
+// render writes the Go source of the table
+func render(table map[string]*entry, versions []string, sources []string) ([]byte, error) {
+	entries := make([]*entry, 0, len(table))
+	for _, e := range table {
+		entries = append(entries, e)
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].Name != entries[j].Name {
+			return entries[i].Name < entries[j].Name
+		}
+		return entries[i].key() < entries[j].key()
+	})
+
+	var b bytes.Buffer
+	b.WriteString("// Code generated by internal/generate. DO NOT EDIT.\n\n")
+	b.WriteString("package directives\n\n")
+	fmt.Fprintf(&b, "// nginxVersions are the nginx releases the table was read from, oldest first\n")
+	fmt.Fprintf(&b, "var nginxVersions = %#v\n\n", versions)
+	fmt.Fprintf(&b, "// moduleSources are the third-party modules the table was read from\n")
+	fmt.Fprintf(&b, "var moduleSources = %#v\n\n", sources)
+	b.WriteString("var definitions = []Definition{\n")
+	for _, e := range entries {
+		fmt.Fprintf(&b, "\t{Name: %q, Module: %q, Flags: %#v, Handler: %q, Ranges: %s},\n",
+			e.Name, e.Module, e.Flags, e.Handler, ranges(e.versions, versions))
+	}
+	b.WriteString("}\n")
+	return format.Source(b.Bytes())
+}
+
+// ranges returns the version ranges of a definition as Go source; nil for third-party modules
+func ranges(present []string, all []string) string {
+	if present == nil {
+		return "nil"
+	}
+	have := map[string]bool{}
+	for _, v := range present {
+		have[v] = true
+	}
+
+	parts := []string{}
+	start := ""
+	for i, v := range all {
+		if have[v] && start == "" {
+			start = v
+		}
+		if start != "" && (!have[v] || i == len(all)-1) {
+			end := v
+			if !have[v] {
+				end = all[i-1]
+			}
+			if have[v] && i == len(all)-1 {
+				end = ""
+			}
+			parts = append(parts, fmt.Sprintf("{From: %q, To: %q}", start, end))
+			start = ""
+		}
+	}
+	return "[]VersionRange{" + strings.Join(parts, ", ") + "}"
+}
