@@ -75,7 +75,6 @@ func (e dokkuEnv) symlink(t *testing.T, target string, link string) {
 	}
 }
 
-// app returns the dokku-app policy for the environment
 // app returns the dokku-app policy. The fixtures check the per-regex capture analysis, so it keeps captures usable in
 // fragments; TestCapturesInFragments checks the preset's default.
 func (e dokkuEnv) app(variablePaths bool, scripting bool) *policy.Policy {

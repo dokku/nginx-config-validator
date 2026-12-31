@@ -23,7 +23,7 @@ nginx-config-validator rules [--format text|json]
 
 - `--context` is the block the file's top level sits in: `main` for a full config (the default), or `http`, `server`, `location`, `stream` or `stream.server` for a fragment.
 - `--conf-root` is the directory relative paths resolve against, as nginx's prefix conf directory. It defaults to the file's directory.
-- `--capture-context` names other files whose regexes set captures for this one. They are read but not checked.
+- `--capture-context` names other files whose regexes set captures for this one. They are read but not checked. In a fragment, captures are only usable in paths when the policy sets `allow.fragment_captures`.
 - `--quiet` hides everything but findings and errors.
 
 Exit codes:

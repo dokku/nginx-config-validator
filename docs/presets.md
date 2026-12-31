@@ -14,13 +14,13 @@ Presets are complete policies built in Go, for callers whose directories are onl
 | `CacheDirs` | `paths.cache` |
 | `ServeDirs` | `paths.serve`: the error pages, the app's data directory and its storage mounts |
 | `AllowScripting`, `AllowVariablePaths` | `allow.scripting` and `allow.variable_paths` |
-| `AllowFragmentCaptures` | `allow.fragment_captures`: set it only when every other config nginx loads into the http block is trusted or passed as capture context |
+| `AllowFragmentCaptures` | `allow.fragment_captures`: set it only when every other config nginx loads into the http block is trusted |
 
 Paths are resolved through symlinks. `serve-path` and `cache-path` use `mode: paths`, `read-path` uses `mode: caller-readable`, and `include-not-allowed` and `autoindex-not-allowed` are off.
 
 ## dokku-openresty-include
 
-`presets.DokkuOpenRestyInclude{...}.Policy()` checks an include file for the OpenResty proxy. Pass `Context: "http"` or `"location"`, and pass the app's other include files for the same block as `CaptureContext`, since their regexes set captures for this one. It has `AllowScripting`, `AllowVariablePaths` and `AllowFragmentCaptures` like `dokku-app`, and captures are refused in paths unless `AllowFragmentCaptures` is set.
+`presets.DokkuOpenRestyInclude{...}.Policy()` checks an include file for the OpenResty proxy. Pass `Context: "http"` or `"location"`, and, when `AllowFragmentCaptures` is set, pass the app's other include files for the same block as `CaptureContext`, since their regexes set captures for this one. It has `AllowScripting`, `AllowVariablePaths` and `AllowFragmentCaptures` like `dokku-app`, and captures are refused in paths unless `AllowFragmentCaptures` is set.
 
 Paths exist inside the proxy's container, so they are compared as text. Logs may only go to `/var/log/nginx`, and captures may not be used in log paths. `include` and `autoindex` are refused. `serve-path`, `read-path` and `cache-path` use `mode: deny`, so `root`, `alias`, certificates, cache paths and the file paths `serve-path` checks are refused, and `include-arguments`, `include-path` and `alias-prefix-slash-mismatch` are off.
 

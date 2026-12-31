@@ -169,6 +169,23 @@ func TestCapturesInFragments(t *testing.T) {
 		t.Fatalf("a safe capture in a full config was refused: %v %s", err, describe(report))
 	}
 
+	included := e.write(t, "{conf}/whole-http.conf", "http { "+config+" }")
+	report, err = e.check(t, p, "main", "events { } include "+included+";")
+	if err != nil || !report.Allowed {
+		t.Fatalf("a safe capture in a full config with an included http block was refused: %v %s", err, describe(report))
+	}
+
+	for _, declared := range []string{"main", ""} {
+		report, err = e.check(t, p, declared, config)
+		if err != nil || report.Allowed || !hasRule(report, "unsafe-regex-capture") {
+			t.Fatalf("a fragment declared %q was given the full-config analysis: %v %s", declared, err, describe(report))
+		}
+		report, err = e.check(t, p, declared, "events { } "+config)
+		if err != nil || report.Allowed || !hasRule(report, "unsafe-regex-capture") {
+			t.Fatalf("a fragment with a main-level block declared %q was given the full-config analysis: %v %s", declared, err, describe(report))
+		}
+	}
+
 	p.Allow.FragmentCaptures = true
 	report, err = e.check(t, p, "http", config)
 	if err != nil || !report.Allowed {

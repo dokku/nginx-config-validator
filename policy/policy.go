@@ -98,7 +98,8 @@ type Allow struct {
 
 	// FragmentCaptures keeps regex captures usable in paths when a fragment is checked. Without it they are unsafe,
 	// since maps in configs the check never sees can set them. Set it only when every other config nginx loads into
-	// the same block is trusted, or passed as capture context.
+	// the same block is trusted. Capture context is not enough on its own, since it is a snapshot: another config can
+	// change after this one was checked.
 	FragmentCaptures bool `yaml:"fragment_captures,omitempty" json:"fragment_captures,omitempty"`
 }
 

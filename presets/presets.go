@@ -30,7 +30,7 @@ type DokkuApp struct {
 	AllowVariablePaths bool
 
 	// AllowFragmentCaptures keeps safe regex captures usable in paths. Set it only when every other config nginx loads
-	// into the same http block is trusted or passed as capture context, since their maps can set the captures.
+	// into the same http block is trusted, since their maps can set the captures.
 	AllowFragmentCaptures bool
 }
 
@@ -73,7 +73,7 @@ type DokkuOpenRestyInclude struct {
 	AllowVariablePaths bool
 
 	// AllowFragmentCaptures keeps safe regex captures usable in paths. Set it only when every other config nginx loads
-	// into the same http block is trusted or passed as capture context, since their maps can set the captures.
+	// into the same http block is trusted, since their maps can set the captures.
 	AllowFragmentCaptures bool
 }
 

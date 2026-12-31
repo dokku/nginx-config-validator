@@ -446,7 +446,7 @@ var unsafeRegexCapture = rule{
 		ID:            "unsafe-regex-capture",
 		Risk:          policy.RiskHigh,
 		DefaultAction: policy.ActionRefuse,
-		Summary:       "Regex captures in paths, unless every regex that sets them captures within one safe segment",
+		Summary:       "Regex captures in paths, unless the check sees a whole config, or allow.fragment_captures is set, and every regex that sets them captures within one safe segment",
 		CWE:           "CWE-22",
 	},
 	statement: func(c *Context, n *Node) {
