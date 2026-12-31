@@ -2,7 +2,6 @@ package rules
 
 import (
 	"io/fs"
-	"slices"
 	"strings"
 
 	"github.com/dokku/nginx-config-validator/analysis"
@@ -90,12 +89,11 @@ func (c *Context) Analysis() *analysis.Analysis {
 		return a
 	}
 	a := analysis.New(c.Policy.Nginx.Min)
+	if len(c.Config.Root) > 0 && !c.Policy.Allow.FragmentCaptures {
+		a.Unseen("the check sees only a fragment, and a map in another config nginx loads into the same block can set the captures inside its requests; set allow.fragment_captures when every such config is trusted or passed as capture context")
+	}
 	c.Config.WalkAll(func(n *Node) {
-		parent := Parent(c, n)
-		a.Statement(n.Name(), parent, n.Args(), n.InValueBlock)
-		if !n.IsLuaBlock {
-			a.Reads(n.Name(), parent, n.Args(), n.InValueBlock, slices.Contains(n.BlockPath(c.Config.Root), "stream"))
-		}
+		a.Statement(n.Name(), Parent(c, n), n.Args(), n.InValueBlock)
 	})
 	if c.Config.Loaded {
 		c.Data["analysis"] = a

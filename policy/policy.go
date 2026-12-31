@@ -95,6 +95,11 @@ type Allow struct {
 	Scripting     bool `yaml:"scripting,omitempty" json:"scripting,omitempty"`
 	VariablePaths bool `yaml:"variable_paths,omitempty" json:"variable_paths,omitempty"`
 	UnixSockets   bool `yaml:"unix_sockets,omitempty" json:"unix_sockets,omitempty"`
+
+	// FragmentCaptures keeps regex captures usable in paths when a fragment is checked. Without it they are unsafe,
+	// since maps in configs the check never sees can set them. Set it only when every other config nginx loads into
+	// the same block is trusted, or passed as capture context.
+	FragmentCaptures bool `yaml:"fragment_captures,omitempty" json:"fragment_captures,omitempty"`
 }
 
 // Deny refuses modules and directives outright

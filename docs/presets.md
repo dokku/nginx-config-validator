@@ -14,12 +14,13 @@ Presets are complete policies built in Go, for callers whose directories are onl
 | `CacheDirs` | `paths.cache` |
 | `ServeDirs` | `paths.serve`: the error pages, the app's data directory and its storage mounts |
 | `AllowScripting`, `AllowVariablePaths` | `allow.scripting` and `allow.variable_paths` |
+| `AllowFragmentCaptures` | `allow.fragment_captures`: set it only when every other config nginx loads into the http block is trusted or passed as capture context |
 
 Paths are resolved through symlinks. `serve-path` and `cache-path` use `mode: paths`, `read-path` uses `mode: caller-readable`, and `include-not-allowed` and `autoindex-not-allowed` are off.
 
 ## dokku-openresty-include
 
-`presets.DokkuOpenRestyInclude{...}.Policy()` checks an include file for the OpenResty proxy. Pass `Context: "http"` or `"location"`, and pass the app's other include files for the same block as `CaptureContext`, since their regexes set captures for this one.
+`presets.DokkuOpenRestyInclude{...}.Policy()` checks an include file for the OpenResty proxy. Pass `Context: "http"` or `"location"`, and pass the app's other include files for the same block as `CaptureContext`, since their regexes set captures for this one. It has `AllowScripting`, `AllowVariablePaths` and `AllowFragmentCaptures` like `dokku-app`, and captures are refused in paths unless `AllowFragmentCaptures` is set.
 
 Paths exist inside the proxy's container, so they are compared as text. Logs may only go to `/var/log/nginx`, and captures may not be used in log paths. `include` and `autoindex` are refused. `serve-path`, `read-path` and `cache-path` use `mode: deny`, so `root`, `alias`, certificates, cache paths and the file paths `serve-path` checks are refused, and `include-arguments`, `include-path` and `alias-prefix-slash-mismatch` are off.
 
@@ -35,7 +36,7 @@ These presets replace the checks in dokku's `nginx-vhosts` and `openresty-vhosts
 - A `fastcgi_split_path_info` regex must end in `\z` for the fastcgi variables to be used in paths, and text glued right after them must start with `/`.
 - A `*_pass` target may not start its host with a variable, as in `proxy_pass http://$backend`, since nginx would accept a `unix:` address from it.
 - `.` outside a regex's groups makes its captures unsafe.
-- Reading any variable that is not a fixed nginx built-in, such as `$http_x_custom` or a variable of the config's own, makes its captures unsafe.
+- Regex captures are refused in paths, since maps in other apps' configs can set them, unless `AllowFragmentCaptures` is set.
 - `resolver` addresses on unix sockets are refused.
 - An include cycle is refused.
 

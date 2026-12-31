@@ -59,8 +59,7 @@ type Analysis struct {
 	groups     map[int]Group
 	unreadable string
 
-	// foreign says which variable the config reads that a map in another config may define, which makes every
-	// capture unsafe
+	// foreign says why regexes the check never sees may set the captures, which makes every capture unsafe
 	foreign string
 
 	hostProblem string
@@ -123,56 +122,14 @@ func (a *Analysis) Statement(name string, parent string, args []string, inValueB
 	}
 }
 
-// Reads records the variables one statement reads. Reading a variable that is not one of nginx's fixed built-in
-// variables makes every capture unsafe: map and set register their variables as changeable, so a map in any config
-// nginx loads may define it or take it over, and evaluating that map sets $1 to $9 from its own regex, which this
-// config never sees. Regex arguments are skipped, since their $ is an anchor. stream is set for statements in a stream
-// block, which have their own built-in variables.
-func (a *Analysis) Reads(name string, parent string, args []string, inValueBlock bool, stream bool) {
-	if a.foreign != "" {
-		return
+// Unseen makes every capture unsafe, for a reason such as a check that sees only part of the configs nginx loads into
+// the same block: a map in a config the check never sees can run inside this config's requests, through shared
+// zones, log formats and upstreams or through directives inherited from the http block, and it sets $1 to $9 from a
+// regex this check never sees.
+func (a *Analysis) Unseen(reason string) {
+	if a.foreign == "" {
+		a.foreign = reason
 	}
-	values := args
-	var kinds []directives.Kind
-	if !inValueBlock {
-		values = directives.ArgValues(name, args)
-		kinds = directives.ArgKinds(name, parent, args)
-	}
-	declared := -1
-	if !inValueBlock {
-		declared = declaredArg(name, len(values))
-	}
-	for i, value := range values {
-		if i == declared {
-			continue
-		}
-		if i < len(kinds) && (kinds[i] == directives.KindRegexCaptures || kinds[i] == directives.KindRegex) {
-			continue
-		}
-		for _, variable := range Variables(Parse(value)) {
-			if _, ok := CaptureGroup(variable); ok {
-				continue
-			}
-			if !directives.FixedVariable(variable, stream, a.nginxMin) {
-				a.foreign = fmt.Sprintf("the config reads $%s, which a map in any config nginx loads may define, and evaluating that map sets the captures from a regex this check never sees", variable)
-				return
-			}
-		}
-	}
-}
-
-// declaredArg returns the position of the argument that names the variable a directive defines, which it writes
-// rather than reads, or -1. Directives missing here only make Reads stricter.
-func declaredArg(name string, count int) int {
-	switch {
-	case name == "map" || name == "split_clients":
-		return 1
-	case name == "geo":
-		return count - 1
-	case name == "set" || strings.HasPrefix(name, "set_") || name == "auth_request_set" || name == "js_set" || name == "perl_set":
-		return 0
-	}
-	return -1
 }
 
 // tildeRegex returns the pattern of a regex argument: after a separate ~, ~*, !~ or !~* operator the whole value, else

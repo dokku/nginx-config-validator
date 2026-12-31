@@ -111,7 +111,7 @@ Entries of `map`, `geo`, `types`, `split_clients` and `charset_map` blocks are n
 
 `directives/table.gen.go` lists every directive defined in nginx from 1.18.0 to the latest release, and in the third-party modules OpenResty bundles, plus njs. It is generated from the `ngx_command_t` arrays in their C source, following the approach of [nginx-go-crossplane](https://github.com/nginxinc/nginx-go-crossplane). Each entry has its module, the blocks it is allowed in, its argument flags, the C function that reads it, and the nginx versions that define it.
 
-`directives/variables.gen.go` lists the variables nginx itself defines in the same releases, from the `ngx_http_variable_t` and `ngx_stream_variable_t` arrays, with whether each is a prefix such as `$http_` and whether `set` and `map` may take it over. Variables of the third-party modules are not in it.
+`directives/variables.gen.go` lists the variables nginx itself defines in the same releases, from the `ngx_http_variable_t` and `ngx_stream_variable_t` arrays, with whether each is a prefix such as `$http_` and whether `set` and `map` may take it over. Variables of the third-party modules are not in it. No rule uses it yet.
 
 To regenerate both:
 
