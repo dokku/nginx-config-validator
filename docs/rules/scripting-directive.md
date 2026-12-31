@@ -16,3 +16,9 @@ Refused:
 location / { content_by_lua_block { ngx.say(1) } }
 location / { js_content main.handler; }
 ```
+
+Allowed with `allow.scripting`:
+
+```nginx
+location / { content_by_lua_block { ngx.say(1) } }
+```
