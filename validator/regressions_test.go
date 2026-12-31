@@ -26,6 +26,15 @@ func TestPathRegressions(t *testing.T) {
 		{name: "dots glued after an empty path info", config: "server { location / { root {mount}/.$fastcgi_path_info./x; } }", rule: "dot-segment-in-path"},
 		{name: "proxy to a header", config: "server { location / { proxy_pass http://$http_x_up; } }", rule: "unix-socket-upstream"},
 		{name: "proxy to a set socket", config: `server { location / { set $u "unix:/var/run/docker.sock:"; proxy_pass http://$u; } }`, rule: "unix-socket-upstream"},
+		{name: "proxy to a set socket in braces", config: `server { location / { set $u "unix:/var/run/docker.sock:"; proxy_pass http://${u}; } }`, rule: "unix-socket-upstream"},
+		{name: "proxy to a set host with an if", config: `server { location / { if ($arg_a) { set $u $http_x; } set $u "app:5000"; proxy_pass http://$u; } }`, rule: "unix-socket-upstream"},
+		{name: "proxy to a set host with a return", config: `server { location / { return 200; set $u "app:5000"; proxy_pass http://$u; } }`, rule: "unix-socket-upstream"},
+		{name: "proxy to a host set twice", config: `server { location / { set $u "app:5000"; set $u $http_x; proxy_pass http://$u; } }`, rule: "unix-socket-upstream"},
+		{name: "proxy to a host set two ways", config: `server { location / { set $u "app:5000"; set $u "other:5000"; proxy_pass http://$u; } }`, rule: "unix-socket-upstream"},
+		{name: "proxy to a host a set_misc directive writes", config: `server { location / { set $u "app:5000"; set_unescape_uri $u $arg_u; proxy_pass http://$u; } }`, rule: "unix-socket-upstream"},
+		{name: "proxy to a host set by the server", config: `server { set $u "app:5000"; location / { proxy_pass http://$u; } }`, rule: "unix-socket-upstream"},
+		{name: "proxy to a set host with an include", config: `server { location / { include {conf}/empty-*.conf; set $u "app:5000"; proxy_pass http://$u; } }`, rule: "unix-socket-upstream"},
+		{name: "proxy to a set host and another variable", config: `server { location / { set $u "un"; proxy_pass http://$u$http_x; } }`, rule: "unix-socket-upstream"},
 		{name: "proxy to a host that can grow into unix", config: "server { location / { proxy_pass http://un$http_x; } }", rule: "unix-socket-upstream"},
 		{name: "proxy with a scheme finished by a variable", config: "server { location / { proxy_pass http:$http_x; } }", rule: "unix-socket-upstream"},
 		{name: "proxy with a scheme started by a literal", config: "server { location / { proxy_pass h$http_x; } }", rule: "unix-socket-upstream"},
@@ -57,6 +66,9 @@ func TestPathRegressions(t *testing.T) {
 		{name: "document root then path info", config: "server { root {mount}; location / { fastcgi_split_path_info ^(.+\\.php)(/.+)\\z; fastcgi_param PATH_TRANSLATED $document_root$fastcgi_path_info; } }", allow: true},
 		{name: "path info under a directory", config: "server { location / { root {mount}/$fastcgi_path_info; } }", allow: true},
 		{name: "class with a dot", config: "server { location ~ ^/s/([a-z]+[.]php)$ { alias {mount}/$1; } }", allow: true},
+		{name: "proxy to a host the location sets", config: `server { location / { resolver 127.0.0.11 valid=10s ipv6=off; set $dokku_upstream "app.web.1:5000"; proxy_pass http://$dokku_upstream; } }`, allow: true},
+		{name: "proxy to a host the location sets in braces", config: `server { location / { set $Up "app:5000"; proxy_pass http://${up}/x; } }`, allow: true},
+		{name: "proxy to a host the location sets twice alike", config: `server { location / { set $u "app:5000"; set $u "app:5000"; proxy_pass http://$u; } }`, allow: true},
 	}
 	e.run(t, e.app(true, false), "http", cases)
 

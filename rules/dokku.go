@@ -611,15 +611,89 @@ var unixSocketUpstream = rule{
 			if arg.Kind != directives.KindUpstreamURL && !(addresses && arg.Kind == directives.KindAddress) {
 				continue
 			}
-			if strings.Contains(strings.ToLower(arg.Value), "unix:") {
+			value := arg.Value
+			if arg.Kind == directives.KindUpstreamURL {
+				value = substituteSetLiterals(value, setLiterals(n))
+			}
+			if strings.Contains(strings.ToLower(value), "unix:") {
 				c.Report(n, "%s %s may not use a unix socket", n.Name(), arg.Value)
 				continue
 			}
-			if arg.Kind == directives.KindUpstreamURL && variableHost(arg.Value) {
+			if arg.Kind == directives.KindUpstreamURL && variableHost(value) {
 				c.Report(n, "%s %s may not use a variable in its scheme or host, since it can name a unix socket at run time", n.Name(), arg.Value)
 			}
 		}
 	},
+}
+
+// setLiterals returns the variables a statement's location sets to a literal value before the content phase runs it.
+// nginx runs every rewrite module directive of the matched location, in order, before the content handler builds the
+// upstream url, and a set value stays in place even for a variable another config defines with a map or js_set, so a
+// variable has a known value when the location only ever sets it to one literal and has no if, rewrite, return, break,
+// include or other directive that could skip the set or write the variable.
+func setLiterals(n *Node) map[string]string {
+	block := n.Parent
+	if block == nil || block.Name() != "location" {
+		return nil
+	}
+	values := map[string]string{}
+	written := map[string]bool{}
+	for _, s := range block.Children {
+		args := s.Args()
+		switch {
+		case s.Name() == "if" || s.Name() == "rewrite" || s.Name() == "return" || s.Name() == "break" || s.Name() == "include":
+			return nil
+		case s.Name() == "set" && len(args) == 2 && strings.HasPrefix(args[0], "$"):
+			name := strings.ToLower(strings.Trim(args[0][1:], "{}"))
+			previous, seen := values[name]
+			if written[name] || strings.Contains(args[1], "$") || (seen && previous != args[1]) {
+				written[name] = true
+				delete(values, name)
+				continue
+			}
+			values[name] = args[1]
+		case len(args) > 0 && strings.HasPrefix(args[0], "$"):
+			name := strings.ToLower(strings.Trim(args[0][1:], "{}"))
+			written[name] = true
+			delete(values, name)
+		}
+	}
+	return values
+}
+
+// substituteSetLiterals replaces the variables in a value whose literal values are known
+func substituteSetLiterals(value string, literals map[string]string) string {
+	if len(literals) == 0 {
+		return value
+	}
+	var out strings.Builder
+	for i := 0; i < len(value); i++ {
+		if value[i] != '$' {
+			out.WriteByte(value[i])
+			continue
+		}
+		start, end := i+1, i+1
+		braced := end < len(value) && value[end] == '{'
+		if braced {
+			start, end = end+1, end+1
+		}
+		for end < len(value) && (value[end] == '_' || value[end] >= '0' && value[end] <= '9' || value[end] >= 'a' && value[end] <= 'z' || value[end] >= 'A' && value[end] <= 'Z') {
+			end++
+		}
+		name := strings.ToLower(value[start:end])
+		closed := !braced || end < len(value) && value[end] == '}'
+		literal, ok := literals[name]
+		if !ok || name == "" || !closed {
+			out.WriteByte('$')
+			continue
+		}
+		out.WriteString(literal)
+		if braced {
+			end++
+		}
+		i = end - 1
+	}
+	return out.String()
 }
 
 // variableHost returns whether an upstream url with variables can evaluate to a host starting with unix:. nginx fills
