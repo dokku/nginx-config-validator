@@ -275,7 +275,7 @@ func (l *loader) nodes(statements []*nginxconfig.Statement, parent *rules.Node, 
 
 		files, err := nginxconfig.IncludeFilesFS(l.fsys, statement.Args()[0], l.confRoot)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("%s:%d: %w", statement.File, statement.Line, err)
 		}
 		for _, file := range files {
 			if !l.follow(n, file) {

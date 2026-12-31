@@ -79,6 +79,7 @@ mirror:
   args: [uri]
   source: src/http/modules/ngx_http_mirror_module.c:ngx_http_mirror
 server_name:
+  pick: server-name
   rest: host-name
   source: src/http/ngx_http_core_module.c:ngx_http_core_server_name
 server:
@@ -1007,7 +1008,7 @@ access_by_lua_block:
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_access_by_lua_block
 access_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_access_by_lua
 array_join:
   args: [literal, literal]
@@ -1020,7 +1021,7 @@ balancer_by_lua_block:
   source: lua/src/ngx_http_lua_balancer.c:ngx_http_lua_balancer_by_lua_block
 balancer_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_balancer.c:ngx_http_lua_balancer_by_lua
 balancer_keepalive:
   args: [literal]
@@ -1035,7 +1036,7 @@ body_filter_by_lua_block:
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_body_filter_by_lua_block
 body_filter_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_body_filter_by_lua
 content_by_lua:
   args: [opaque]
@@ -1047,15 +1048,15 @@ content_by_lua_block:
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_content_by_lua_block
 content_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_content_by_lua
 exit_worker_by_lua_block:
   rest: opaque
-  category: [scripting, startup-code]
+  category: [scripting]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_exit_worker_by_lua_block
 exit_worker_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting, startup-code]
+  category: [scripting]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_exit_worker_by_lua
 header_filter_by_lua:
   args: [opaque]
@@ -1067,7 +1068,7 @@ header_filter_by_lua_block:
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_header_filter_by_lua_block
 header_filter_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_header_filter_by_lua
 init_by_lua:
   args: [opaque]
@@ -1083,15 +1084,15 @@ init_by_lua_file:
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_init_by_lua
 init_worker_by_lua:
   args: [opaque]
-  category: [scripting, startup-code]
+  category: [scripting]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_init_worker_by_lua
 init_worker_by_lua_block:
   rest: opaque
-  category: [scripting, startup-code]
+  category: [scripting]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_init_worker_by_lua_block
 init_worker_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting, startup-code]
+  category: [scripting]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_init_worker_by_lua
 js_access:
   args: [literal]
@@ -1154,7 +1155,7 @@ js_periodic:
   source: njs/nginx/ngx_http_js_module.c:ngx_http_js_periodic
 js_preload_object:
   pick: import
-  category: [read-file, scripting]
+  category: [scripting]
   source: njs/nginx/ngx_js.c:ngx_js_preload_object
 js_preread:
   args: [literal]
@@ -1182,7 +1183,7 @@ log_by_lua_block:
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_log_by_lua_block
 log_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_log_by_lua
 lua_add_variable:
   args: [literal]
@@ -1205,12 +1206,12 @@ lua_malloc_trim:
 # unsure: the value is a ;-separated list of ?-templates (and ;; for the default path) that require() searches for C modules to dlopen, not a single path
 lua_package_cpath:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_package_cpath
 # unsure: the value is a ;-separated list of ?-templates (and ;; for the default path) that require() searches for Lua modules, not a single path
 lua_package_path:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_package_path
 lua_regex_cache_max_entries:
   args: [literal]
@@ -1254,7 +1255,7 @@ precontent_by_lua_block:
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_precontent_by_lua_block
 precontent_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_precontent_by_lua
 preread_by_lua_block:
   rest: opaque
@@ -1262,7 +1263,7 @@ preread_by_lua_block:
   source: stream_lua/src/ngx_stream_lua_directive.c:ngx_stream_lua_preread_by_lua_block
 preread_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: stream_lua/src/ngx_stream_lua_directive.c:ngx_stream_lua_preread_by_lua
 proxy_ssl_certificate_by_lua_block:
   rest: opaque
@@ -1270,7 +1271,7 @@ proxy_ssl_certificate_by_lua_block:
   source: lua/src/ngx_http_lua_proxy_ssl_certby.c:ngx_http_lua_proxy_ssl_cert_by_lua_block
 proxy_ssl_certificate_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_proxy_ssl_certby.c:ngx_http_lua_proxy_ssl_cert_by_lua
 proxy_ssl_verify_by_lua_block:
   rest: opaque
@@ -1278,7 +1279,7 @@ proxy_ssl_verify_by_lua_block:
   source: lua/src/ngx_http_lua_proxy_ssl_verifyby.c:ngx_http_lua_proxy_ssl_verify_by_lua_block
 proxy_ssl_verify_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_proxy_ssl_verifyby.c:ngx_http_lua_proxy_ssl_verify_by_lua
 rewrite_by_lua:
   args: [opaque]
@@ -1290,7 +1291,7 @@ rewrite_by_lua_block:
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_rewrite_by_lua_block
 rewrite_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_rewrite_by_lua
 server_rewrite_by_lua_block:
   rest: opaque
@@ -1298,7 +1299,7 @@ server_rewrite_by_lua_block:
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_server_rewrite_by_lua_block
 server_rewrite_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_server_rewrite_by_lua
 set_base32_alphabet:
   args: [literal]
@@ -1316,7 +1317,7 @@ set_by_lua_block:
 set_by_lua_file:
   args: [literal, file-path]
   rest: literal
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_set_by_lua_file
 set_decode_base32:
   args: [literal, literal]
@@ -1342,7 +1343,7 @@ ssl_certificate_by_lua_block:
   source: lua/src/ngx_http_lua_ssl_certby.c:ngx_http_lua_ssl_cert_by_lua_block
 ssl_certificate_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_ssl_certby.c:ngx_http_lua_ssl_cert_by_lua
 ssl_client_hello_by_lua_block:
   rest: opaque
@@ -1350,7 +1351,7 @@ ssl_client_hello_by_lua_block:
   source: lua/src/ngx_http_lua_ssl_client_helloby.c:ngx_http_lua_ssl_client_hello_by_lua_block
 ssl_client_hello_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_ssl_client_helloby.c:ngx_http_lua_ssl_client_hello_by_lua
 ssl_session_fetch_by_lua_block:
   rest: opaque
@@ -1358,7 +1359,7 @@ ssl_session_fetch_by_lua_block:
   source: lua/src/ngx_http_lua_ssl_session_fetchby.c:ngx_http_lua_ssl_sess_fetch_by_lua_block
 ssl_session_fetch_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_ssl_session_fetchby.c:ngx_http_lua_ssl_sess_fetch_by_lua
 ssl_session_store_by_lua_block:
   rest: opaque
@@ -1366,7 +1367,7 @@ ssl_session_store_by_lua_block:
   source: lua/src/ngx_http_lua_ssl_session_storeby.c:ngx_http_lua_ssl_sess_store_by_lua_block
 ssl_session_store_by_lua_file:
   args: [file-path]
-  category: [read-file, scripting]
+  category: [scripting]
   source: lua/src/ngx_http_lua_ssl_session_storeby.c:ngx_http_lua_ssl_sess_store_by_lua
 
 # openresty

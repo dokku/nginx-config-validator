@@ -1,0 +1,227 @@
+package rules
+
+import (
+	"io/fs"
+	"strings"
+
+	"github.com/dokku/nginx-config-validator/analysis"
+	"github.com/dokku/nginx-config-validator/directives"
+	"github.com/dokku/nginx-config-validator/paths"
+	"github.com/dokku/nginx-config-validator/policy"
+)
+
+// Arg is one argument of a statement, with what nginx does with it
+type Arg struct {
+	// Index is the argument's position
+	Index int
+
+	// Value is the argument as rules read it; for if, without the condition's parentheses
+	Value string
+
+	// Kind is what nginx does with the argument
+	Kind directives.Kind
+
+	// Parts are the value's literal text and variables
+	Parts []analysis.Part
+}
+
+// pathKinds are the kinds whose values name a file or a request uri
+var pathKinds = map[directives.Kind]bool{
+	directives.KindFilePath:  true,
+	directives.KindLogPath:   true,
+	directives.KindURI:       true,
+	directives.KindURISplit:  true,
+	directives.KindURIArgs:   true,
+	directives.KindIndexName: true,
+}
+
+// uriKinds are the kinds whose values are request uris
+var uriKinds = map[directives.Kind]bool{
+	directives.KindURI:      true,
+	directives.KindURISplit: true,
+	directives.KindURIArgs:  true,
+}
+
+// Parent returns the name of the block a node sits in, or the input context's innermost block at the top level
+func Parent(c *Context, n *Node) string {
+	path := n.BlockPath(c.Config.Root)
+	if len(path) == 0 {
+		return ""
+	}
+	return path[len(path)-1]
+}
+
+// Args returns a node's arguments with their kinds
+func Args(c *Context, n *Node) []Arg {
+	values := directives.ArgValues(n.Name(), n.Args())
+	kinds := directives.ArgKinds(n.Name(), Parent(c, n), n.Args())
+	args := make([]Arg, 0, len(values))
+	for i, value := range values {
+		kind := directives.KindURI
+		if i < len(kinds) {
+			kind = kinds[i]
+		}
+		args = append(args, Arg{Index: i, Value: value, Kind: kind, Parts: analysis.Parse(value)})
+	}
+	return args
+}
+
+// PathPart returns the parts of a path argument that name the path: for uris nginx splits at a ?, the parts before the
+// first ? written in the config
+func (a Arg) PathPart() []analysis.Part {
+	if a.Kind == directives.KindURISplit || a.Kind == directives.KindURIArgs {
+		before, _, _ := analysis.SplitQuery(a.Parts)
+		return before
+	}
+	return a.Parts
+}
+
+// Checked returns whether a node's directive is checked as a directive: entries of value blocks are not
+func Checked(n *Node) bool {
+	return !n.InValueBlock && !n.CaptureContextOnly
+}
+
+// Analysis returns what the variables of the config can hold, worked out once per check from every statement,
+// capture context included
+func (c *Context) Analysis() *analysis.Analysis {
+	if a, ok := c.Data["analysis"].(*analysis.Analysis); ok {
+		return a
+	}
+	a := analysis.New(c.Policy.Nginx.Min)
+	c.Config.WalkAll(func(n *Node) {
+		a.Statement(n.Name(), Parent(c, n), n.Args(), n.InValueBlock)
+	})
+	c.Data["analysis"] = a
+	return a
+}
+
+// containment says whether a path value stays inside a set of directories
+type containment struct {
+	// dirs are the allowed directories
+	dirs []string
+
+	// strict refuses the directory itself for a value without variables
+	strict bool
+
+	// checker resolves paths; zero means the context's checker
+	checker *paths.Checker
+}
+
+// Contained returns whether a path value stays inside one of the directories once its variables are filled in, and
+// if not, why. A value starting with a root-valued variable is contained, since serve-path contains every root and
+// alias. Otherwise the literal directory before the first variable must be inside a directory, every variable must be
+// segment-valued or hold a whole uri, and no segment may be or become . or ..
+func (c *Context) contained(parts []analysis.Part, rule containment) (bool, string) {
+	a := c.Analysis()
+	if dots := a.DotSegments(parts); len(dots) > 0 {
+		return false, "it has the dot segment " + dots[0]
+	}
+	if problems := a.StructureProblems(parts); len(problems) > 0 {
+		return false, problems[0]
+	}
+	for _, name := range analysis.Variables(parts) {
+		if v := a.Variable(name); v.Class == analysis.ClassUnsafe {
+			return false, "the $" + name + " variable can leave the directory"
+		}
+	}
+
+	anchor := a.Anchor(parts)
+	switch {
+	case anchor.Problem != "":
+		return false, anchor.Problem
+	case anchor.Root:
+		return true, ""
+	case !strings.HasPrefix(anchor.Dir, "/"):
+		return false, "it is not an absolute path"
+	}
+
+	checker := c.Paths
+	if rule.checker != nil {
+		checker = *rule.checker
+	}
+	ok, err := checker.Within(anchor.Dir, rule.dirs, rule.strict && anchor.Whole)
+	if err != nil {
+		return false, err.Error()
+	}
+	if !ok {
+		return false, "it is not in an allowed directory"
+	}
+	return true, ""
+}
+
+// lexical returns a checker that compares paths as text, for paths opened in another filesystem
+func (c *Context) lexical() *paths.Checker {
+	return &paths.Checker{FS: c.Paths.FS, Mode: paths.Lexical}
+}
+
+// absolute returns a path value with a relative path joined to the conf root, and false when it is relative and
+// there is no conf root
+func (c *Context) absolute(parts []analysis.Part) ([]analysis.Part, bool) {
+	if len(parts) > 0 && !parts[0].IsVar() && strings.HasPrefix(parts[0].Text, "/") {
+		return parts, true
+	}
+	if len(parts) > 0 && parts[0].IsVar() && c.Analysis().Variable(parts[0].Var).Class == analysis.ClassRoot {
+		return parts, true
+	}
+	if c.Config.ConfRoot == "" {
+		return parts, false
+	}
+	root := strings.TrimSuffix(c.Config.ConfRoot, "/") + "/"
+	if len(parts) > 0 && !parts[0].IsVar() {
+		joined := append([]analysis.Part{{Text: root + parts[0].Text}}, parts[1:]...)
+		return joined, true
+	}
+	return append([]analysis.Part{{Text: root}}, parts...), true
+}
+
+// readable returns whether the caller can open a file through the check's filesystem
+func (c *Context) readable(path string) bool {
+	name := strings.TrimPrefix(path, "/")
+	if name == "" {
+		name = "."
+	}
+	f, err := c.Paths.FS.Open(name)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	return err == nil && !info.IsDir() && info.Mode()&fs.ModeType == 0
+}
+
+// refuses returns whether the current rule's findings refuse the config
+func (c *Context) refuses() bool {
+	return c.action == policy.ActionRefuse
+}
+
+// rule is a rule built from its metadata and a statement function
+type rule struct {
+	meta      Meta
+	statement func(c *Context, n *Node)
+}
+
+// Meta returns the rule's metadata
+func (r rule) Meta() Meta {
+	return r.meta
+}
+
+// Statement checks one statement
+func (r rule) Statement(c *Context, n *Node) {
+	if r.statement != nil {
+		r.statement(c, n)
+	}
+}
+
+// Finish does nothing for rules that only look at statements
+func (r rule) Finish(c *Context) {}
+
+// includeRule is a rule that also decides whether included files are read
+type includeRule struct {
+	rule
+	mayFollow func(c *Context, n *Node, file string) bool
+}
+
+// MayFollow returns whether the files of an include directive may be read
+func (r includeRule) MayFollow(c *Context, n *Node, file string) bool {
+	return r.mayFollow(c, n, file)
+}

@@ -26,6 +26,7 @@ var pickers = map[string]picker{
 	"conf-command": pickConfCommand,
 	"store":        pickStore,
 	"last-time":    pickLastTime,
+	"server-name":  pickServerName,
 }
 
 // ArgValues returns the argument values rules check: for if, the condition without its parentheses, one value per
@@ -311,6 +312,18 @@ func pickLastTime(args []string, entry *KindEntry) []Kind {
 	kinds := repeat(KindLiteral, len(args))
 	if len(args) > 0 {
 		kinds[len(args)-1] = KindTime
+	}
+	return kinds
+}
+
+// pickServerName handles server_name: host names, and ~ regexes that set captures for the server
+// (ngx_http_core_module.c: ngx_http_core_server_name)
+func pickServerName(args []string, entry *KindEntry) []Kind {
+	kinds := repeat(KindHostName, len(args))
+	for i, arg := range args {
+		if strings.HasPrefix(arg, "~") {
+			kinds[i] = KindRegexCaptures
+		}
 	}
 	return kinds
 }

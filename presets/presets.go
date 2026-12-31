@@ -1,0 +1,94 @@
+// Package presets builds complete policies for common callers.
+package presets
+
+import (
+	"github.com/dokku/nginx-config-validator/policy"
+)
+
+// DokkuApp holds the directories and settings dokku computes for one app's nginx.conf
+type DokkuApp struct {
+	// ConfRoot is nginx's conf directory, which relative read and include paths resolve against
+	ConfRoot string
+
+	// IncludeDirs are the directories included files may come from
+	IncludeDirs []string
+
+	// LogDir is the directory log files may be written to
+	LogDir string
+
+	// CacheDirs are the directories cache and temp paths may be created in
+	CacheDirs []string
+
+	// ServeDirs are the directories files may be served from or stored in: error pages, the app's data
+	// directory and its storage mounts
+	ServeDirs []string
+
+	// AllowScripting allows Lua and njs directives
+	AllowScripting bool
+
+	// AllowVariablePaths allows variables and regex captures in file paths and uris
+	AllowVariablePaths bool
+}
+
+// Policy returns the dokku-app policy: an app's nginx.conf, checked against the host's filesystem
+func (d DokkuApp) Policy() *policy.Policy {
+	logs := []string{}
+	if d.LogDir != "" {
+		logs = append(logs, d.LogDir)
+	}
+	return &policy.Policy{
+		Version: 1,
+		Paths: policy.Paths{
+			Check:   "resolve",
+			Serve:   append([]string{}, d.ServeDirs...),
+			Log:     logs,
+			Cache:   append([]string{}, d.CacheDirs...),
+			Include: append([]string{}, d.IncludeDirs...),
+		},
+		Allow: policy.Allow{Scripting: d.AllowScripting, VariablePaths: d.AllowVariablePaths},
+		Rules: map[string]policy.RuleConfig{
+			"include-not-allowed":   {Action: policy.ActionOff},
+			"autoindex-not-allowed": {Action: policy.ActionOff},
+			"serve-path":            {Action: policy.ActionRefuse, Options: map[string]any{"mode": "paths"}},
+			"read-path":             {Action: policy.ActionRefuse, Options: map[string]any{"mode": "caller-readable"}},
+			"log-path":              {Action: policy.ActionRefuse, Options: map[string]any{"captures": "allow"}},
+			"cache-path":            {Action: policy.ActionRefuse, Options: map[string]any{"mode": "paths"}},
+		},
+	}
+}
+
+// OpenRestyLogDir is the directory inside the OpenResty container that include files may write logs to
+const OpenRestyLogDir = "/var/log/nginx"
+
+// DokkuOpenRestyInclude holds the settings dokku computes for an app's OpenResty include files
+type DokkuOpenRestyInclude struct {
+	// AllowScripting allows Lua and njs directives
+	AllowScripting bool
+
+	// AllowVariablePaths allows variables and regex captures in uris
+	AllowVariablePaths bool
+}
+
+// Policy returns the dokku-openresty-include policy: an include file for the OpenResty proxy, whose paths exist
+// inside the proxy's container, so they are compared as text
+func (d DokkuOpenRestyInclude) Policy() *policy.Policy {
+	return &policy.Policy{
+		Version: 1,
+		Paths: policy.Paths{
+			Check: "lexical",
+			Log:   []string{OpenRestyLogDir},
+		},
+		Allow: policy.Allow{Scripting: d.AllowScripting, VariablePaths: d.AllowVariablePaths},
+		Rules: map[string]policy.RuleConfig{
+			"include-arguments":           {Action: policy.ActionOff},
+			"include-path":                {Action: policy.ActionOff},
+			"include-not-allowed":         {Action: policy.ActionRefuse},
+			"autoindex-not-allowed":       {Action: policy.ActionRefuse},
+			"serve-path":                  {Action: policy.ActionRefuse, Options: map[string]any{"mode": "deny"}},
+			"read-path":                   {Action: policy.ActionRefuse, Options: map[string]any{"mode": "deny"}},
+			"log-path":                    {Action: policy.ActionRefuse, Options: map[string]any{"captures": "deny"}},
+			"cache-path":                  {Action: policy.ActionRefuse, Options: map[string]any{"mode": "deny"}},
+			"alias-prefix-slash-mismatch": {Action: policy.ActionOff},
+		},
+	}
+}

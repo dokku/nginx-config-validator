@@ -4,7 +4,7 @@ Checks an nginx config, or a fragment of one, against a policy, as a Go SDK and 
 
 It decides whether a config is allowed by the policy. It does not decide whether nginx accepts the config, and it never runs nginx. Configs are parsed with [nginx-config-parser](https://github.com/dokku/nginx-config-parser).
 
-This is early work. The SDK, CLI, policy loading, file access and output formats are in place, but there are no rules yet, so every config that parses is allowed.
+This is early work. It has the path, include and directive rules dokku uses for app configs, and [presets](docs/presets.md) for dokku. The rules that keep configs apart from each other, limit resources and check upstreams and TLS are not written yet.
 
 ## Install
 
@@ -91,6 +91,22 @@ rules:
 
 Each rule has a default action of `refuse`, `warn` or `off`, which `rules.<id>.action` changes. `max_risk` makes every rule above that risk refuse, unless it is `off`. `nginx-config-validator rules --format json` lists the rules with their options.
 
+A rule's options go next to its action:
+
+```yaml
+rules:
+  read-path:
+    mode: paths
+  log-path:
+    captures: deny
+```
+
+## Rules
+
+The rules are listed in [the docs](docs/README.md), each with its own page. They read every argument by what nginx does with it, a file path, a request uri, a regex that sets captures and so on, rather than by how it looks, and they judge variables in paths by what each can hold, worked out from nginx's source and the rest of the config: see [variables in paths](docs/variables.md).
+
+Entries of `map`, `geo`, `types`, `split_clients` and `charset_map` blocks are not checked as directives, except by `include-not-allowed`, but `map` regexes still set captures.
+
 ## Directive tables
 
 `directives/table.gen.go` lists every directive defined in nginx from 1.18.0 to the latest release, and in the third-party modules OpenResty bundles, plus njs. It is generated from the `ngx_command_t` arrays in their C source, following the approach of [nginx-go-crossplane](https://github.com/nginxinc/nginx-go-crossplane). Each entry has its module, the blocks it is allowed in, its argument flags, the C function that reads it, and the nginx versions that define it.
@@ -101,11 +117,13 @@ To regenerate it:
 go generate ./directives
 ```
 
+Each argument's kind is kept by hand in `directives/argkinds.yaml`, with the C function that reads it. Directives read only by nginx's generic setters, such as `ngx_conf_set_flag_slot`, get their kinds from the table. A test fails when a directive in the tables has no kind.
+
 ## What it does not cover
 
 - Whether nginx accepts the config. Run `nginx -t` for that.
 - What a config does at runtime.
-- Directives from modules outside the tables.
+- Directives from modules outside the tables, whose arguments are all checked as request uris.
 
 ## License
 
