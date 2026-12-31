@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/dokku/nginx-config-validator/policy"
+	"github.com/dokku/nginx-config-validator/presets"
 	"github.com/dokku/nginx-config-validator/rules"
 )
 
@@ -40,6 +41,10 @@ func TestPathRegressions(t *testing.T) {
 		{name: "unknown lua directive", config: "server { location / { foo_by_lua_x x; } }", rule: "scripting-directive"},
 		{name: "unknown perl directive", config: "perl_xyz x; server { }", rule: "startup-code-directive"},
 
+		{name: "resolver on a unix socket", config: "resolver unix:/dev/log; server { }", rule: "unix-socket-upstream"},
+		{name: "resolver on a unix socket after an address", config: "resolver 127.0.0.1 UNIX:/dev/log valid=10s; server { }", rule: "unix-socket-upstream"},
+
+		{name: "resolver on an address", config: "resolver 127.0.0.11 valid=30s ipv6=off; server { }", allow: true},
 		{name: "error page redirect with scheme", config: "server { error_page 404 $scheme://$host/404; }", allow: true},
 		{name: "error page redirect", config: "server { error_page 404 https://example.com/404; }", allow: true},
 		{name: "proxy with a literal host and a variable path", config: "server { location / { proxy_pass http://127.0.0.1:5000$request_uri; } }", allow: true},
@@ -139,5 +144,51 @@ func TestAnalysisIsCompleteAfterLoading(t *testing.T) {
 	}
 	if report.Allowed {
 		t.Fatalf("an analysis built while loading was kept: %s", describe(report))
+	}
+}
+
+func TestCapturesInFragments(t *testing.T) {
+	e := newDokkuEnv(t)
+	config := "server { location ~ ^/a/([a-z]+)$ { root {mount}/$1; } }"
+
+	p := e.app(true, false)
+	p.Allow.FragmentCaptures = false
+	report, err := e.check(t, p, "http", config)
+	if err != nil || report.Allowed || !hasRule(report, "unsafe-regex-capture") {
+		t.Fatalf("a capture in a fragment was allowed without allow.fragment_captures: %v %s", err, describe(report))
+	}
+
+	defaults := presets.DokkuOpenRestyInclude{AllowVariablePaths: true}.Policy()
+	report, err = e.check(t, defaults, "http", "location ~ ^/a/([a-z]+)$ { rewrite ^ /b/$1 break; }")
+	if err != nil || report.Allowed || !hasRule(report, "unsafe-regex-capture") {
+		t.Fatalf("the include preset allowed a capture in a fragment by default: %v %s", err, describe(report))
+	}
+
+	report, err = e.check(t, p, "main", "events { } http { "+config+" }")
+	if err != nil || !report.Allowed {
+		t.Fatalf("a safe capture in a full config was refused: %v %s", err, describe(report))
+	}
+
+	included := e.write(t, "{conf}/whole-http.conf", "http { "+config+" }")
+	report, err = e.check(t, p, "main", "events { } include "+included+";")
+	if err != nil || !report.Allowed {
+		t.Fatalf("a safe capture in a full config with an included http block was refused: %v %s", err, describe(report))
+	}
+
+	for _, declared := range []string{"main", ""} {
+		report, err = e.check(t, p, declared, config)
+		if err != nil || report.Allowed || !hasRule(report, "unsafe-regex-capture") {
+			t.Fatalf("a fragment declared %q was given the full-config analysis: %v %s", declared, err, describe(report))
+		}
+		report, err = e.check(t, p, declared, "events { } "+config)
+		if err != nil || report.Allowed || !hasRule(report, "unsafe-regex-capture") {
+			t.Fatalf("a fragment with a main-level block declared %q was given the full-config analysis: %v %s", declared, err, describe(report))
+		}
+	}
+
+	p.Allow.FragmentCaptures = true
+	report, err = e.check(t, p, "http", config)
+	if err != nil || !report.Allowed {
+		t.Fatalf("a safe capture was refused with allow.fragment_captures: %v %s", err, describe(report))
 	}
 }

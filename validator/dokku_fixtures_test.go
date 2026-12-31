@@ -75,22 +75,24 @@ func (e dokkuEnv) symlink(t *testing.T, target string, link string) {
 	}
 }
 
-// app returns the dokku-app policy for the environment
+// app returns the dokku-app policy. The fixtures check the per-regex capture analysis, so it keeps captures usable in
+// fragments; TestCapturesInFragments checks the preset's default.
 func (e dokkuEnv) app(variablePaths bool, scripting bool) *policy.Policy {
 	return presets.DokkuApp{
-		ConfRoot:           e.confRoot,
-		IncludeDirs:        []string{e.confRoot, e.confD},
-		LogDir:             e.logDir,
-		CacheDirs:          []string{e.cacheDir},
-		ServeDirs:          []string{e.serveDir, e.mountDir},
-		AllowScripting:     scripting,
-		AllowVariablePaths: variablePaths,
+		ConfRoot:              e.confRoot,
+		IncludeDirs:           []string{e.confRoot, e.confD},
+		LogDir:                e.logDir,
+		CacheDirs:             []string{e.cacheDir},
+		ServeDirs:             []string{e.serveDir, e.mountDir},
+		AllowScripting:        scripting,
+		AllowVariablePaths:    variablePaths,
+		AllowFragmentCaptures: true,
 	}.Policy()
 }
 
-// include returns the dokku-openresty-include policy
+// include returns the dokku-openresty-include policy, keeping captures usable in fragments as app does
 func include(variablePaths bool, scripting bool) *policy.Policy {
-	return presets.DokkuOpenRestyInclude{AllowScripting: scripting, AllowVariablePaths: variablePaths}.Policy()
+	return presets.DokkuOpenRestyInclude{AllowScripting: scripting, AllowVariablePaths: variablePaths, AllowFragmentCaptures: true}.Policy()
 }
 
 // check writes a config and checks it; context files are written next to it and passed as capture context

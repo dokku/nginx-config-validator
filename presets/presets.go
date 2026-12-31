@@ -28,6 +28,10 @@ type DokkuApp struct {
 
 	// AllowVariablePaths allows variables and regex captures in file paths and uris
 	AllowVariablePaths bool
+
+	// AllowFragmentCaptures keeps safe regex captures usable in paths. Set it only when every other config nginx loads
+	// into the same http block is trusted, since their maps can set the captures.
+	AllowFragmentCaptures bool
 }
 
 // Policy returns the dokku-app policy: an app's nginx.conf, checked against the host's filesystem
@@ -45,7 +49,7 @@ func (d DokkuApp) Policy() *policy.Policy {
 			Cache:   append([]string{}, d.CacheDirs...),
 			Include: append([]string{}, d.IncludeDirs...),
 		},
-		Allow: policy.Allow{Scripting: d.AllowScripting, VariablePaths: d.AllowVariablePaths},
+		Allow: policy.Allow{Scripting: d.AllowScripting, VariablePaths: d.AllowVariablePaths, FragmentCaptures: d.AllowFragmentCaptures},
 		Rules: map[string]policy.RuleConfig{
 			"include-not-allowed":   {Action: policy.ActionOff},
 			"autoindex-not-allowed": {Action: policy.ActionOff},
@@ -67,6 +71,10 @@ type DokkuOpenRestyInclude struct {
 
 	// AllowVariablePaths allows variables and regex captures in uris
 	AllowVariablePaths bool
+
+	// AllowFragmentCaptures keeps safe regex captures usable in paths. Set it only when every other config nginx loads
+	// into the same http block is trusted, since their maps can set the captures.
+	AllowFragmentCaptures bool
 }
 
 // Policy returns the dokku-openresty-include policy: an include file for the OpenResty proxy, whose paths exist
@@ -78,7 +86,7 @@ func (d DokkuOpenRestyInclude) Policy() *policy.Policy {
 			Check: "lexical",
 			Log:   []string{OpenRestyLogDir},
 		},
-		Allow: policy.Allow{Scripting: d.AllowScripting, VariablePaths: d.AllowVariablePaths},
+		Allow: policy.Allow{Scripting: d.AllowScripting, VariablePaths: d.AllowVariablePaths, FragmentCaptures: d.AllowFragmentCaptures},
 		Rules: map[string]policy.RuleConfig{
 			"include-arguments":           {Action: policy.ActionOff},
 			"include-path":                {Action: policy.ActionOff},

@@ -23,7 +23,7 @@ nginx-config-validator rules [--format text|json]
 
 - `--context` is the block the file's top level sits in: `main` for a full config (the default), or `http`, `server`, `location`, `stream` or `stream.server` for a fragment.
 - `--conf-root` is the directory relative paths resolve against, as nginx's prefix conf directory. It defaults to the file's directory.
-- `--capture-context` names other files whose regexes set captures for this one. They are read but not checked.
+- `--capture-context` names other files whose regexes set captures for this one. They are read but not checked. In a fragment, captures are only usable in paths when the policy sets `allow.fragment_captures`.
 - `--quiet` hides everything but findings and errors.
 
 Exit codes:
@@ -111,7 +111,9 @@ Entries of `map`, `geo`, `types`, `split_clients` and `charset_map` blocks are n
 
 `directives/table.gen.go` lists every directive defined in nginx from 1.18.0 to the latest release, and in the third-party modules OpenResty bundles, plus njs. It is generated from the `ngx_command_t` arrays in their C source, following the approach of [nginx-go-crossplane](https://github.com/nginxinc/nginx-go-crossplane). Each entry has its module, the blocks it is allowed in, its argument flags, the C function that reads it, and the nginx versions that define it.
 
-To regenerate it:
+`directives/variables.gen.go` lists the variables nginx itself defines in the same releases, from the `ngx_http_variable_t` and `ngx_stream_variable_t` arrays, with whether each is a prefix such as `$http_` and whether `set` and `map` may take it over. Variables of the third-party modules are not in it, nor the few that modules add outside those arrays, such as `$gzip_ratio`. No rule uses it yet.
+
+To regenerate both:
 
 ```shell
 go generate ./directives

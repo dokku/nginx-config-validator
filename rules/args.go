@@ -89,6 +89,9 @@ func (c *Context) Analysis() *analysis.Analysis {
 		return a
 	}
 	a := analysis.New(c.Policy.Nginx.Min)
+	if !wholeConfig(c) && !c.Policy.Allow.FragmentCaptures {
+		a.Unseen("the check sees only a fragment, and a map in another config nginx loads into the same block can set the captures inside its requests; set allow.fragment_captures only when every such config is trusted")
+	}
 	c.Config.WalkAll(func(n *Node) {
 		a.Statement(n.Name(), Parent(c, n), n.Args(), n.InValueBlock)
 	})
@@ -96,6 +99,42 @@ func (c *Context) Analysis() *analysis.Analysis {
 		c.Data["analysis"] = a
 	}
 	return a
+}
+
+// wholeConfig returns whether the check sees a whole nginx config: one declared main whose top-level statements,
+// included files' included, are all ones nginx allows at main level. Anything else is treated as a fragment, whatever
+// context it was declared with, since nginx refuses a server or location at main level.
+func wholeConfig(c *Context) bool {
+	if len(c.Config.Root) > 0 {
+		return false
+	}
+	whole := true
+	var check func(nodes []*Node)
+	check = func(nodes []*Node) {
+		for _, n := range nodes {
+			if n.Name() == "include" {
+				check(n.Children)
+				continue
+			}
+			if !allowedInMain(n.Name()) {
+				whole = false
+			}
+		}
+	}
+	check(c.Config.Nodes)
+	return whole
+}
+
+// allowedInMain returns whether some definition of a directive may appear at main level
+func allowedInMain(name string) bool {
+	for _, d := range directives.Lookup(name) {
+		for _, block := range d.Blocks() {
+			if block == "main" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // containment says whether a path value stays inside a set of directories

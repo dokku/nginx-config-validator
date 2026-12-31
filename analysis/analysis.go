@@ -59,6 +59,9 @@ type Analysis struct {
 	groups     map[int]Group
 	unreadable string
 
+	// foreign says why regexes the check never sees may set the captures, which makes every capture unsafe
+	foreign string
+
 	hostProblem string
 	hostQuery   bool
 
@@ -116,6 +119,16 @@ func (a *Analysis) Statement(name string, parent string, args []string, inValueB
 		if len(values) > 0 {
 			a.AddFastcgiSplit(values[0])
 		}
+	}
+}
+
+// Unseen makes every capture unsafe, for a reason such as a check that sees only part of the configs nginx loads into
+// the same block: a map in a config the check never sees can run inside this config's requests, through shared
+// zones, log formats and upstreams or through directives inherited from the http block, and it sets $1 to $9 from a
+// regex this check never sees.
+func (a *Analysis) Unseen(reason string) {
+	if a.foreign == "" {
+		a.foreign = reason
 	}
 }
 
@@ -238,6 +251,8 @@ func (a *Analysis) capture(name string, number int) Variable {
 		v.Reason = "$0 holds the whole match"
 	case a.unreadable != "":
 		v.Reason = a.unreadable
+	case a.foreign != "":
+		v.Reason = a.foreign
 	default:
 		group, ok := a.groups[number]
 		switch {
