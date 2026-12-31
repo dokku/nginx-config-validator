@@ -1,0 +1,316 @@
+package directives
+
+import (
+	"strings"
+)
+
+// picker chooses argument kinds from argument values
+type picker func(args []string, entry *KindEntry) []Kind
+
+var pickers = map[string]picker{
+	"if":           pickIf,
+	"return":       pickReturn,
+	"rewrite":      pickRewrite,
+	"error_page":   pickErrorPage,
+	"try_files":    pickTryFiles,
+	"location":     pickLocation,
+	"param":        pickParam,
+	"certificate":  pickCertificate,
+	"log":          pickLog,
+	"off-or":       pickOffOr,
+	"named-or":     pickNamedOr,
+	"echo-flags":   pickEchoFlags,
+	"referers":     pickReferers,
+	"import":       pickImport,
+	"tilde-regex":  pickTildeRegex,
+	"conf-command": pickConfCommand,
+	"store":        pickStore,
+	"last-time":    pickLastTime,
+}
+
+// ArgValues returns the argument values rules check: for if, the condition without its parentheses, one value per
+// argument, so the result lines up with ArgKinds
+func ArgValues(name string, args []string) []string {
+	values := append([]string{}, args...)
+	if name != "if" || len(values) == 0 {
+		return values
+	}
+	values[0] = strings.TrimPrefix(values[0], "(")
+	last := len(values) - 1
+	values[last] = strings.TrimSuffix(values[last], ")")
+	return values
+}
+
+// isRedirectURL returns whether a value sends the client to another URL
+func isRedirectURL(value string) bool {
+	for _, prefix := range []string{"http://", "https://", "$scheme"} {
+		if strings.HasPrefix(value, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// pickIf handles if: file tests take a file path, regex matches take a capturing regex
+// (ngx_http_rewrite_module.c: ngx_http_rewrite_if_condition)
+func pickIf(args []string, entry *KindEntry) []Kind {
+	kinds := repeat(KindLiteral, len(args))
+	values := ArgValues("if", args)
+	for i := 0; i < len(values); i++ {
+		switch values[i] {
+		case "-f", "!-f", "-d", "!-d", "-e", "!-e", "-x", "!-x":
+			if i+1 < len(values) {
+				kinds[i+1] = KindFilePath
+				i++
+			}
+		case "~", "~*", "!~", "!~*":
+			if i+1 < len(values) {
+				kinds[i+1] = KindRegexCaptures
+				i++
+			}
+		}
+	}
+	return kinds
+}
+
+// pickReturn handles return: a URL after a redirect code, else text; a lone argument is a URL when it starts with a
+// scheme and a code otherwise (ngx_http_rewrite_module.c: ngx_http_rewrite_return)
+func pickReturn(args []string, entry *KindEntry) []Kind {
+	kinds := repeat(KindLiteral, len(args))
+	switch len(args) {
+	case 1:
+		if isRedirectURL(args[0]) {
+			kinds[0] = KindRedirectURL
+		}
+	case 2:
+		switch args[0] {
+		case "301", "302", "303", "307", "308":
+			kinds[1] = KindRedirectURL
+		}
+	}
+	return kinds
+}
+
+// pickRewrite handles rewrite: a capturing regex, then a local uri split at its first literal ?, or a URL when it starts with a scheme
+// or a redirect or permanent flag follows (ngx_http_rewrite_module.c: ngx_http_rewrite)
+func pickRewrite(args []string, entry *KindEntry) []Kind {
+	kinds := repeat(KindLiteral, len(args))
+	if len(args) > 0 {
+		kinds[0] = KindRegexCaptures
+	}
+	if len(args) > 1 {
+		kinds[1] = KindURIArgs
+		redirect := isRedirectURL(args[1])
+		for _, flag := range args[2:] {
+			redirect = redirect || flag == "redirect" || flag == "permanent"
+		}
+		if redirect {
+			kinds[1] = KindRedirectURL
+		}
+	}
+	return kinds
+}
+
+// lastTarget returns the kind of an error_page or try_files target
+func lastTarget(value string) Kind {
+	switch {
+	case strings.HasPrefix(value, "="):
+		return KindLiteral
+	case strings.HasPrefix(value, "@"):
+		return KindNamedLocation
+	case isRedirectURL(value):
+		return KindRedirectURL
+	}
+	return KindURISplit
+}
+
+// pickErrorPage handles error_page: codes and an optional =response, then a target
+// (ngx_http_core_module.c: ngx_http_core_error_page)
+func pickErrorPage(args []string, entry *KindEntry) []Kind {
+	kinds := repeat(KindLiteral, len(args))
+	if len(args) > 1 {
+		kinds[len(args)-1] = lastTarget(args[len(args)-1])
+	}
+	return kinds
+}
+
+// pickTryFiles handles try_files: uris, then a last target (ngx_http_try_files_module.c: ngx_http_try_files)
+func pickTryFiles(args []string, entry *KindEntry) []Kind {
+	kinds := repeat(KindURI, len(args))
+	if len(args) > 0 {
+		kinds[len(args)-1] = lastTarget(args[len(args)-1])
+	}
+	return kinds
+}
+
+// pickLocation handles location: an optional modifier, then a prefix, a regex or a name
+// (ngx_http_core_module.c: ngx_http_core_location)
+func pickLocation(args []string, entry *KindEntry) []Kind {
+	kinds := repeat(KindLiteral, len(args))
+	switch {
+	case len(args) == 1 && strings.HasPrefix(args[0], "@"):
+		kinds[0] = KindNamedLocation
+	case len(args) == 1 && strings.HasPrefix(args[0], "~*"):
+		kinds[0] = KindRegexCaptures
+	case len(args) == 1 && strings.HasPrefix(args[0], "~"):
+		kinds[0] = KindRegexCaptures
+	case len(args) == 1:
+		kinds[0] = KindLocationPrefix
+	case len(args) == 2 && (args[0] == "~" || args[0] == "~*"):
+		kinds[1] = KindRegexCaptures
+	case len(args) == 2:
+		kinds[1] = KindLocationPrefix
+	}
+	return kinds
+}
+
+// pickParam handles fastcgi_param, uwsgi_param and scgi_param: the backend opens SCRIPT_FILENAME and PATH_TRANSLATED
+func pickParam(args []string, entry *KindEntry) []Kind {
+	kinds := repeat(KindLiteral, len(args))
+	if len(args) > 1 && (args[0] == "SCRIPT_FILENAME" || args[0] == "PATH_TRANSLATED") {
+		kinds[1] = KindFilePath
+	}
+	return kinds
+}
+
+// pickCertificate handles certificates and keys: data: and engine: values, else a file
+// (ngx_event_openssl.c: ngx_ssl_load_certificate, ngx_ssl_cache_fetch)
+func pickCertificate(args []string, entry *KindEntry) []Kind {
+	kinds := repeat(KindFilePath, len(args))
+	for i, arg := range args {
+		switch {
+		case strings.HasPrefix(arg, "data:"):
+			kinds[i] = KindCertData
+		case strings.HasPrefix(arg, "engine:"):
+			kinds[i] = KindEngineKey
+		}
+	}
+	return kinds
+}
+
+// pickLog handles access_log and error_log: a target, then the entry's positional kinds
+// (ngx_http_log_module.c: ngx_http_log_set_log; ngx_log.c: ngx_log_set_log)
+func pickLog(args []string, entry *KindEntry) []Kind {
+	if len(args) == 0 {
+		return nil
+	}
+	kinds := append([]Kind{KindLogPath}, entry.positional(args[1:])...)
+	switch {
+	case args[0] == "off", args[0] == "stderr", strings.HasPrefix(args[0], "syslog:"), strings.HasPrefix(args[0], "memory:"):
+		kinds[0] = KindLogTarget
+	}
+	return kinds
+}
+
+// pickOffOr handles directives whose single argument is either off or the entry's positional kind, such as
+// add_before_body, auth_request and mirror
+func pickOffOr(args []string, entry *KindEntry) []Kind {
+	if len(args) == 1 && args[0] == "off" {
+		return []Kind{KindLiteral}
+	}
+	return entry.positional(args)
+}
+
+// pickNamedOr handles directives whose first argument is either an @name location or the entry's positional kind,
+// such as post_action and echo_exec
+func pickNamedOr(args []string, entry *KindEntry) []Kind {
+	kinds := entry.positional(args)
+	if len(args) > 0 && strings.HasPrefix(args[0], "@") {
+		kinds[0] = KindNamedLocation
+	}
+	return kinds
+}
+
+// pickEchoFlags handles echo_subrequest and echo_subrequest_async: a method and a uri, then -q QUERY, -b BODY and
+// -f FILE options (echo/src/ngx_http_echo_subrequest.c: ngx_http_echo_parse_subrequest_spec)
+func pickEchoFlags(args []string, entry *KindEntry) []Kind {
+	kinds := repeat(KindLiteral, len(args))
+	if len(args) > 1 {
+		kinds[1] = KindURISplit
+	}
+	for i := 2; i < len(args); i++ {
+		if args[i] == "-f" && i+1 < len(args) {
+			kinds[i+1] = KindFilePath
+			i++
+		} else if (args[i] == "-q" || args[i] == "-b") && i+1 < len(args) {
+			i++
+		}
+	}
+	return kinds
+}
+
+// pickReferers handles valid_referers: keywords and host masks, and ~ regexes that set no captures
+// (ngx_http_referer_module.c: ngx_http_valid_referers)
+func pickReferers(args []string, entry *KindEntry) []Kind {
+	kinds := repeat(KindLiteral, len(args))
+	for i, arg := range args {
+		if strings.HasPrefix(arg, "~") {
+			kinds[i] = KindRegex
+		}
+	}
+	return kinds
+}
+
+// pickImport handles js_import and js_preload_object: FILE, or NAME from FILE (njs/nginx/ngx_js.c: ngx_js_import,
+// ngx_js_preload_object)
+func pickImport(args []string, entry *KindEntry) []Kind {
+	kinds := repeat(KindLiteral, len(args))
+	if len(args) > 0 {
+		kinds[len(args)-1] = KindFilePath
+	}
+	return kinds
+}
+
+// pickTildeRegex handles proxy_redirect and proxy_cookie_*: the first argument is a capturing regex when it starts
+// with ~, else text; later arguments take the entry's positional kinds (ngx_http_proxy_module.c:
+// ngx_http_proxy_redirect, ngx_http_proxy_cookie_domain, ngx_http_proxy_cookie_path, ngx_http_proxy_cookie_flags)
+func pickTildeRegex(args []string, entry *KindEntry) []Kind {
+	if len(args) == 1 {
+		return []Kind{KindLiteral}
+	}
+	kinds := entry.positional(args)
+	if len(args) > 0 {
+		kinds[0] = KindLiteral
+		if strings.HasPrefix(args[0], "~") {
+			kinds[0] = KindRegexCaptures
+		}
+	}
+	return kinds
+}
+
+// confCommandsWithoutFiles are the OpenSSL SSL_CONF commands whose value is not a file or directory; every other
+// command's value is checked as a file path (ngx_event_openssl.c: ngx_ssl_conf_commands)
+var confCommandsWithoutFiles = map[string]bool{
+	"CipherString": true, "Ciphersuites": true, "Options": true, "MinProtocol": true, "MaxProtocol": true,
+	"Protocol": true, "Curves": true, "Groups": true, "SignatureAlgorithms": true, "ClientSignatureAlgorithms": true,
+	"ECDHParameters": true, "NumTickets": true, "RecordPadding": true, "VerifyMode": true,
+}
+
+// pickConfCommand handles ssl_conf_command and its upstream forms: a command name, then a value that OpenSSL opens
+// when the command takes a file
+func pickConfCommand(args []string, entry *KindEntry) []Kind {
+	kinds := repeat(KindLiteral, len(args))
+	if len(args) > 1 && !confCommandsWithoutFiles[args[0]] {
+		kinds[1] = KindFilePath
+	}
+	return kinds
+}
+
+// pickStore handles *_store: on, off, or a path nginx saves responses under (ngx_http_proxy_module.c:
+// ngx_http_proxy_store)
+func pickStore(args []string, entry *KindEntry) []Kind {
+	if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
+		return []Kind{KindLiteral}
+	}
+	return repeat(KindFilePath, len(args))
+}
+
+// pickLastTime handles *_cache_valid: status codes, then a time (ngx_http_file_cache.c:
+// ngx_http_file_cache_valid_set_slot)
+func pickLastTime(args []string, entry *KindEntry) []Kind {
+	kinds := repeat(KindLiteral, len(args))
+	if len(args) > 0 {
+		kinds[len(args)-1] = KindTime
+	}
+	return kinds
+}
