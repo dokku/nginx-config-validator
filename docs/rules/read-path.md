@@ -1,0 +1,31 @@
+# read-path
+
+Checks files nginx reads at startup or per request: certificates, keys, CRLs, password files, `auth_basic_user_file`, `js_import` and the other directives tagged `read-file` in the argument kinds.
+
+Relative paths resolve against the conf root. `data:` values are skipped and `engine:` keys are refused in every mode. A value with variables must be contained in `paths.read` in every mode, so with an empty `paths.read` it is refused.
+
+| Risk | Default action |
+|---|---|
+| high | refuse |
+
+## Options
+
+| Option | Values | Default | Meaning |
+|---|---|---|---|
+| `mode` | caller-readable, deny, paths | `caller-readable` | `caller-readable` needs the caller to be able to open the file; `deny` refuses every directive that reads a file; `paths` contains values in `paths.read` |
+
+## Examples
+
+Refused:
+
+```nginx
+ssl_certificate_key engine:pkcs11:id;
+auth_basic_user_file /etc/$http_x;
+```
+
+Allowed:
+
+```nginx
+ssl_certificate /etc/ssl/app.crt;
+ssl_certificate data:...;
+```

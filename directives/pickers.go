@@ -26,6 +26,7 @@ var pickers = map[string]picker{
 	"conf-command": pickConfCommand,
 	"store":        pickStore,
 	"last-time":    pickLastTime,
+	"server-name":  pickServerName,
 }
 
 // ArgValues returns the argument values rules check: for if, the condition without its parentheses, one value per
@@ -118,23 +119,52 @@ func lastTarget(value string) Kind {
 		return KindLiteral
 	case strings.HasPrefix(value, "@"):
 		return KindNamedLocation
-	case isRedirectURL(value):
-		return KindRedirectURL
 	}
 	return KindURISplit
 }
 
-// pickErrorPage handles error_page: codes and an optional =response, then a target
-// (ngx_http_core_module.c: ngx_http_core_error_page)
+// pickErrorPage handles error_page: codes and an optional =response, then a target. nginx decides at run time from
+// the first byte of the evaluated target: / is an internal redirect, @ a named location, anything else a redirect
+// to the client. So a target is only a client redirect when it starts with literal text other than / and @, or with
+// the $scheme variable itself (ngx_http_special_response.c: ngx_http_send_error_page)
 func pickErrorPage(args []string, entry *KindEntry) []Kind {
 	kinds := repeat(KindLiteral, len(args))
 	if len(args) > 1 {
-		kinds[len(args)-1] = lastTarget(args[len(args)-1])
+		target := args[len(args)-1]
+		kinds[len(args)-1] = lastTarget(target)
+		if errorPageRedirect(target) {
+			kinds[len(args)-1] = KindRedirectURL
+		}
 	}
 	return kinds
 }
 
-// pickTryFiles handles try_files: uris, then a last target (ngx_http_try_files_module.c: ngx_http_try_files)
+// errorPageRedirect returns whether an error_page target always evaluates to something other than / or @ first
+func errorPageRedirect(target string) bool {
+	switch {
+	case target == "" || target[0] == '/' || target[0] == '@' || target[0] == '=':
+		return false
+	case target[0] != '$':
+		return true
+	}
+	name := target[1:]
+	if strings.HasPrefix(name, "{scheme}") {
+		return true
+	}
+	if !strings.HasPrefix(name, "scheme") {
+		return false
+	}
+	rest := name[len("scheme"):]
+	return rest == "" || !isVariableNameByte(rest[0])
+}
+
+// isVariableNameByte returns whether a byte continues a variable name in nginx's script compiler
+func isVariableNameByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
+}
+
+// pickTryFiles handles try_files: uris, then a last target, which is always an internal redirect or a named
+// location, never a redirect to the client (ngx_http_try_files_module.c: ngx_http_try_files_handler)
 func pickTryFiles(args []string, entry *KindEntry) []Kind {
 	kinds := repeat(KindURI, len(args))
 	if len(args) > 0 {
@@ -311,6 +341,18 @@ func pickLastTime(args []string, entry *KindEntry) []Kind {
 	kinds := repeat(KindLiteral, len(args))
 	if len(args) > 0 {
 		kinds[len(args)-1] = KindTime
+	}
+	return kinds
+}
+
+// pickServerName handles server_name: host names, and ~ regexes that set captures for the server
+// (ngx_http_core_module.c: ngx_http_core_server_name)
+func pickServerName(args []string, entry *KindEntry) []Kind {
+	kinds := repeat(KindHostName, len(args))
+	for i, arg := range args {
+		if strings.HasPrefix(arg, "~") {
+			kinds[i] = KindRegexCaptures
+		}
 	}
 	return kinds
 }

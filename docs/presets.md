@@ -1,0 +1,43 @@
+# Presets
+
+Presets are complete policies built in Go, for callers whose directories are only known at run time. They are in the `presets` package.
+
+## dokku-app
+
+`presets.DokkuApp{...}.Policy()` checks an app's `nginx.conf`, rendered from its template, against the host's filesystem. Pass `Context: "http"`, since the file's top level is `server` blocks that dokku includes into nginx's `http` block.
+
+| Field | Used for |
+|---|---|
+| `ConfRoot` | The conf root relative paths resolve against. Pass it as `Input.ConfRoot` too |
+| `IncludeDirs` | `paths.include` |
+| `LogDir` | `paths.log` |
+| `CacheDirs` | `paths.cache` |
+| `ServeDirs` | `paths.serve`: the error pages, the app's data directory and its storage mounts |
+| `AllowScripting`, `AllowVariablePaths` | `allow.scripting` and `allow.variable_paths` |
+
+Paths are resolved through symlinks. `serve-path` and `cache-path` use `mode: paths`, `read-path` uses `mode: caller-readable`, and `include-not-allowed` and `autoindex-not-allowed` are off.
+
+## dokku-openresty-include
+
+`presets.DokkuOpenRestyInclude{...}.Policy()` checks an include file for the OpenResty proxy. Pass `Context: "http"` or `"location"`, and pass the app's other include files for the same block as `CaptureContext`, since their regexes set captures for this one.
+
+Paths exist inside the proxy's container, so they are compared as text. Logs may only go to `/var/log/nginx`, and captures may not be used in log paths. `include` and `autoindex` are refused. `serve-path`, `read-path` and `cache-path` use `mode: deny`, so `root`, `alias`, certificates, cache paths and the file paths `serve-path` checks are refused, and `include-arguments`, `include-path` and `alias-prefix-slash-mismatch` are off.
+
+## Differences from dokku's own checks
+
+These presets replace the checks in dokku's `nginx-vhosts` and `openresty-vhosts` plugins, as reviewed in dokku pull request 9546. They refuse some configs those checks allowed:
+
+- Arguments of directives from modules outside the directive tables are checked as uris.
+- Every variable outside the classes in [variables in paths](variables.md) is refused in any file path, including `if (-f $request_filename)`, `fastcgi_param SCRIPT_FILENAME $request_filename` and `ssl_certificate` paths with `$ssl_server_name`.
+- `auth_basic_user_file` is checked by `read-path`.
+- The `SCRIPT_FILENAME` and `PATH_TRANSLATED` values of `fastcgi_param`, `uwsgi_param` and `scgi_param`, and `if (-f ...)` targets, are checked by `serve-path`. In `dokku-app` they must lie in a serve directory, compared as text, and need `allow.variable_paths` to use variables, so `/var/www/html$fastcgi_script_name`, a path inside a php-fpm container, is refused. In `dokku-openresty-include` they are refused.
+- `try_files` fallbacks and `error_page` targets may not hold `$uri`, or a capture or `$host` that can hold `?`, before their query string.
+- A `fastcgi_split_path_info` regex must end in `\z` for the fastcgi variables to be used in paths, and text glued right after them must start with `/`.
+- A `*_pass` target may not start its host with a variable, as in `proxy_pass http://$backend`, since nginx would accept a `unix:` address from it.
+- `.` outside a regex's groups makes its captures unsafe.
+- An include cycle is refused.
+
+They allow some configs those checks refused:
+
+- A redirect target such as `return 302 /../x`, which names no file on the host.
+- Directives from modules outside the directive tables, such as `geoip2`, whose files dokku checked as reads. Their arguments are checked as uris instead, so a plain absolute file name passes.

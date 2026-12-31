@@ -138,6 +138,7 @@ func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.
 		config.CaptureContext = append(config.CaptureContext, nodes...)
 	}
 	config.Files = l.files
+	config.Loaded = true
 
 	for _, rule := range active {
 		if err := ctx.Err(); err != nil {
@@ -275,10 +276,12 @@ func (l *loader) nodes(statements []*nginxconfig.Statement, parent *rules.Node, 
 
 		files, err := nginxconfig.IncludeFilesFS(l.fsys, statement.Args()[0], l.confRoot)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("%s:%d: %w", statement.File, statement.Line, err)
 		}
 		for _, file := range files {
-			if !l.follow(n, file) {
+			// capture context files are read, never checked, so include filters do not report on them, but every file
+			// they include is read so that none of its regexes is missed
+			if !captureOnly && !l.follow(n, file) {
 				continue
 			}
 			if depth+1 > l.limits.MaxIncludeDepth {

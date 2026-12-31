@@ -27,6 +27,7 @@ func TestArgKinds(t *testing.T) {
 		want   []Kind
 	}{
 		{"root", "location", []string{"/srv"}, []Kind{KindFilePath}},
+		{"server_name", "server", []string{"a.example.com", "~^(?<sub>[a-z]+)\\.example\\.com$"}, []Kind{KindHostName, KindRegexCaptures}},
 		{"client_max_body_size", "http", []string{"10m"}, []Kind{KindSize}},
 		{"proxy_read_timeout", "http", []string{"60s"}, []Kind{KindTime}},
 		{"no_such_directive", "http", []string{"a", "b"}, []Kind{KindURI, KindURI}},

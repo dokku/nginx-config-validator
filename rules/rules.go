@@ -137,6 +137,9 @@ type Config struct {
 
 	// ConfRoot is the directory relative paths resolve against
 	ConfRoot string
+
+	// Loaded is set once every file has been read, so whole-config analysis is complete
+	Loaded bool
 }
 
 // Walk calls fn for every node in file order, including included files, depth first. It skips capture context nodes.
