@@ -1,0 +1,2 @@
+# SC2034 - VAR appears unused, for the declare desc lines in shell functions - https://github.com/koalaman/shellcheck/wiki/SC2034
+disable=SC2034
