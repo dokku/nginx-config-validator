@@ -1,0 +1,1566 @@
+# Argument kinds for every directive in the generated tables that is not read only by one of nginx's generic slot
+# handlers (see slotKinds in kinds.go). Each entry names the C source that reads it, as file:function, relative to
+# the nginx or module source root. A directive missing from here and from the slot handlers fails TestEveryDirectiveIsClassified.
+#
+# args: the kinds of positional arguments, in order
+# rest: the kind of positional arguments past args
+# params: the kinds of name=value arguments
+# pick: a picker in pickers.go that chooses kinds from argument values
+# category: tags rules subscribe to
+# by_parent: an override when the directive sits directly in the named block
+
+if:
+  pick: if
+  source: src/http/modules/ngx_http_rewrite_module.c:ngx_http_rewrite_if_condition
+return:
+  pick: return
+  source: src/http/modules/ngx_http_rewrite_module.c:ngx_http_rewrite_return
+rewrite:
+  pick: rewrite
+  source: src/http/modules/ngx_http_rewrite_module.c:ngx_http_rewrite
+error_page:
+  pick: error_page
+  source: src/http/ngx_http_core_module.c:ngx_http_core_error_page
+try_files:
+  pick: try_files
+  source: src/http/modules/ngx_http_try_files_module.c:ngx_http_try_files
+location:
+  pick: location
+  source: src/http/ngx_http_core_module.c:ngx_http_core_location
+fastcgi_param:
+  pick: param
+  source: src/http/modules/ngx_http_fastcgi_module.c:ngx_http_upstream_param_set_slot
+uwsgi_param:
+  pick: param
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_http_upstream_param_set_slot
+scgi_param:
+  pick: param
+  source: src/http/modules/ngx_http_scgi_module.c:ngx_http_upstream_param_set_slot
+root:
+  args: [file-path]
+  category: [serve-path]
+  source: src/http/ngx_http_core_module.c:ngx_http_core_root
+alias:
+  args: [file-path]
+  category: [serve-path]
+  source: src/http/ngx_http_core_module.c:ngx_http_core_root
+index:
+  rest: index-name
+  source: src/http/modules/ngx_http_index_module.c:ngx_http_index_set_index
+include:
+  args: [file-path]
+  category: [include]
+  source: src/core/ngx_conf_file.c:ngx_conf_include
+access_log:
+  pick: log
+  rest: literal
+  params: {buffer: size, flush: time, gzip: literal, if: literal}
+  category: [log-path]
+  source: src/http/modules/ngx_http_log_module.c:ngx_http_log_set_log
+error_log:
+  pick: log
+  rest: literal
+  category: [log-path]
+  source: src/core/ngx_log.c:ngx_log_set_log
+add_before_body:
+  pick: off-or
+  args: [uri]
+  source: src/http/modules/ngx_http_addition_filter_module.c:ngx_conf_set_str_slot
+add_after_body:
+  pick: off-or
+  args: [uri]
+  source: src/http/modules/ngx_http_addition_filter_module.c:ngx_conf_set_str_slot
+auth_request:
+  pick: off-or
+  args: [uri]
+  source: src/http/modules/ngx_http_auth_request_module.c:ngx_http_auth_request
+mirror:
+  pick: off-or
+  args: [uri]
+  source: src/http/modules/ngx_http_mirror_module.c:ngx_http_mirror
+server_name:
+  rest: host-name
+  source: src/http/ngx_http_core_module.c:ngx_http_core_server_name
+server:
+  by_parent:
+    upstream:
+      args: [address]
+      rest: literal
+      params: {weight: literal, max_conns: literal, max_fails: literal, fail_timeout: time, slow_start: time, route: literal, service: literal}
+      category: [upstream]
+      source: src/http/modules/ngx_http_upstream_module.c:ngx_http_upstream_server
+  source: src/http/ngx_http_core_module.c:ngx_http_core_server
+ssl_certificate:
+  pick: certificate
+  category: [read-file]
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_conf_set_str_array_slot
+ssl_certificate_key:
+  pick: certificate
+  category: [read-file]
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_conf_set_str_array_slot
+proxy_pass:
+  args: [upstream-url]
+  category: [upstream]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_proxy_pass
+
+# http
+add_header:
+  args: [literal, literal]
+  rest: literal
+  source: src/http/modules/ngx_http_headers_filter_module.c:ngx_http_headers_add
+add_trailer:
+  args: [literal, literal]
+  rest: literal
+  source: src/http/modules/ngx_http_headers_filter_module.c:ngx_http_headers_add
+addition_types:
+  rest: literal
+  source: src/http/modules/ngx_http_addition_filter_module.c:ngx_http_types_slot
+aio:
+  args: [literal]
+  source: src/http/ngx_http_core_module.c:ngx_http_core_set_aio
+ancient_browser:
+  rest: literal
+  source: src/http/modules/ngx_http_browser_module.c:ngx_http_ancient_browser
+ancient_browser_value:
+  args: [literal]
+  source: src/http/modules/ngx_http_browser_module.c:ngx_http_ancient_browser_value
+auth_basic:
+  args: [literal]
+  source: src/http/modules/ngx_http_auth_basic_module.c:ngx_http_set_complex_value_slot
+auth_basic_user_file:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_auth_basic_module.c:ngx_http_auth_basic_user_file
+auth_request_set:
+  args: [literal, literal]
+  source: src/http/modules/ngx_http_auth_request_module.c:ngx_http_auth_request_set
+break:
+  source: src/http/modules/ngx_http_rewrite_module.c:ngx_http_rewrite_break
+charset:
+  args: [literal]
+  source: src/http/modules/ngx_http_charset_filter_module.c:ngx_http_set_charset_slot
+charset_map:
+  args: [literal, literal]
+  source: src/http/modules/ngx_http_charset_filter_module.c:ngx_http_charset_map_block
+charset_types:
+  rest: literal
+  source: src/http/modules/ngx_http_charset_filter_module.c:ngx_http_types_slot
+client_body_early_read:
+  rest: literal
+  source: src/http/ngx_http_core_module.c:ngx_http_set_predicate_slot
+client_body_temp_path:
+  args: [file-path]
+  rest: literal
+  category: [cache-path]
+  source: src/http/ngx_http_core_module.c:ngx_conf_set_path_slot
+# unsure: a client address or CIDR to match, resolved by name at load when not a CIDR; nginx neither binds nor connects to it, so literal rather than address
+debug_connection:
+  args: [literal]
+  source: src/event/ngx_event.c:ngx_event_debug_connection
+default_type:
+  args: [literal]
+  source: src/http/ngx_http_core_module.c:ngx_conf_set_str_slot
+degradation:
+  params: {sbrk: size}
+  source: src/http/modules/ngx_http_degradation_module.c:ngx_http_degradation
+directio:
+  pick: off-or
+  args: [size]
+  source: src/http/ngx_http_core_module.c:ngx_http_core_directio
+# unsure: from= is a path prefix whose length decides where symlink checks start; nginx does not open it on its own, file-path is the stricter choice
+disable_symlinks:
+  args: [literal]
+  params: {from: file-path}
+  source: src/http/ngx_http_core_module.c:ngx_http_disable_symlinks
+early_hints:
+  rest: literal
+  source: src/http/ngx_http_core_module.c:ngx_http_set_predicate_slot
+empty_gif:
+  source: src/http/modules/ngx_http_empty_gif_module.c:ngx_http_empty_gif
+# env vars set here are placed in the master's environment and passed to execve of the new binary on upgrade (LD_PRELOAD and the like)
+env:
+  args: [literal]
+  category: [startup-code]
+  source: src/core/nginx.c:ngx_set_env
+events:
+  source: src/event/ngx_event.c:ngx_events_block
+expires:
+  rest: literal
+  source: src/http/modules/ngx_http_headers_filter_module.c:ngx_http_headers_expires
+flv:
+  source: src/http/modules/ngx_http_flv_module.c:ngx_http_flv
+geoip_proxy:
+  args: [literal]
+  source: src/http/modules/ngx_http_geoip_module.c:ngx_http_geoip_proxy
+google_perftools_profiles:
+  args: [file-path]
+  source: src/core/ngx_google_perftools_module.c:ngx_conf_set_str_slot
+gzip_disable:
+  rest: regex
+  source: src/http/ngx_http_core_module.c:ngx_http_gzip_disable
+gzip_types:
+  rest: literal
+  source: src/http/modules/ngx_http_gzip_filter_module.c:ngx_http_types_slot
+http:
+  source: src/http/ngx_http.c:ngx_http_block
+image_filter:
+  rest: literal
+  source: src/http/modules/ngx_http_image_filter_module.c:ngx_http_image_filter
+image_filter_jpeg_quality:
+  args: [literal]
+  source: src/http/modules/ngx_http_image_filter_module.c:ngx_http_image_filter_jpeg_quality
+image_filter_sharpen:
+  args: [literal]
+  source: src/http/modules/ngx_http_image_filter_module.c:ngx_http_image_filter_sharpen
+image_filter_webp_quality:
+  args: [literal]
+  source: src/http/modules/ngx_http_image_filter_module.c:ngx_http_image_filter_webp_quality
+internal:
+  source: src/http/ngx_http_core_module.c:ngx_http_core_internal
+json_set:
+  args: [literal, literal, literal]
+  source: src/http/modules/ngx_http_json_module.c:ngx_http_json_set
+limit_except:
+  rest: literal
+  source: src/http/ngx_http_core_module.c:ngx_http_core_limit_except
+limit_rate:
+  args: [size]
+  source: src/http/ngx_http_core_module.c:ngx_http_set_complex_value_size_slot
+limit_rate_after:
+  args: [size]
+  source: src/http/ngx_http_core_module.c:ngx_http_set_complex_value_size_slot
+limit_req:
+  rest: literal
+  params: {zone: literal, burst: literal, delay: literal}
+  source: src/http/modules/ngx_http_limit_req_module.c:ngx_http_limit_req
+limit_req_zone:
+  args: [literal]
+  rest: literal
+  params: {zone: literal, rate: literal}
+  source: src/http/modules/ngx_http_limit_req_module.c:ngx_http_limit_req_zone
+load_module:
+  args: [file-path]
+  category: [startup-code]
+  source: src/core/nginx.c:ngx_load_module
+lock_file:
+  args: [file-path]
+  source: src/core/nginx.c:ngx_conf_set_str_slot
+modern_browser:
+  args: [literal, literal]
+  source: src/http/modules/ngx_http_browser_module.c:ngx_http_modern_browser
+modern_browser_value:
+  args: [literal]
+  source: src/http/modules/ngx_http_browser_module.c:ngx_http_modern_browser_value
+mp4:
+  source: src/http/modules/ngx_http_mp4_module.c:ngx_http_mp4
+open_file_cache:
+  rest: literal
+  params: {max: literal, inactive: time}
+  source: src/http/ngx_http_core_module.c:ngx_http_core_open_file_cache
+perl:
+  args: [opaque]
+  category: [scripting, startup-code]
+  source: src/http/modules/perl/ngx_http_perl_module.c:ngx_http_perl
+perl_modules:
+  args: [file-path]
+  category: [read-file, scripting, startup-code]
+  source: src/http/modules/perl/ngx_http_perl_module.c:ngx_conf_set_str_array_slot
+perl_require:
+  args: [file-path]
+  category: [read-file, scripting, startup-code]
+  source: src/http/modules/perl/ngx_http_perl_module.c:ngx_conf_set_str_array_slot
+perl_set:
+  args: [literal, opaque]
+  category: [scripting, startup-code]
+  source: src/http/modules/perl/ngx_http_perl_module.c:ngx_http_perl_set
+pid:
+  args: [file-path]
+  source: src/core/nginx.c:ngx_conf_set_str_slot
+post_action:
+  pick: named-or
+  args: [uri]
+  source: src/http/ngx_http_request.c:ngx_http_post_action
+real_ip_header:
+  args: [literal]
+  source: src/http/modules/ngx_http_realip_module.c:ngx_http_realip
+secure_link:
+  args: [literal]
+  source: src/http/modules/ngx_http_secure_link_module.c:ngx_http_set_complex_value_slot
+secure_link_md5:
+  args: [literal]
+  source: src/http/modules/ngx_http_secure_link_module.c:ngx_http_set_complex_value_slot
+secure_link_secret:
+  args: [literal]
+  source: src/http/modules/ngx_http_secure_link_module.c:ngx_conf_set_str_slot
+source_charset:
+  args: [literal]
+  source: src/http/modules/ngx_http_charset_filter_module.c:ngx_http_set_charset_slot
+ssi_types:
+  rest: literal
+  source: src/http/modules/ngx_http_ssi_filter_module.c:ngx_http_types_slot
+ssl_engine:
+  args: [literal]
+  category: [startup-code]
+  source: src/event/ngx_event_openssl.c:ngx_openssl_engine
+stub_status:
+  rest: literal
+  source: src/http/modules/ngx_http_stub_status_module.c:ngx_http_set_stub_status
+sub_filter:
+  args: [literal, literal]
+  source: src/http/modules/ngx_http_sub_filter_module.c:ngx_http_sub_filter
+sub_filter_types:
+  rest: literal
+  source: src/http/modules/ngx_http_sub_filter_module.c:ngx_http_types_slot
+thread_pool:
+  args: [literal]
+  rest: literal
+  params: {threads: literal, max_queue: literal}
+  source: src/core/ngx_thread_pool.c:ngx_thread_pool
+tunnel_bind:
+  pick: off-or
+  args: [address, literal]
+  source: src/http/modules/ngx_http_tunnel_module.c:ngx_http_upstream_bind_set_slot
+tunnel_pass:
+  args: [upstream-url]
+  category: [upstream]
+  source: src/http/modules/ngx_http_tunnel_module.c:ngx_http_tunnel_pass
+types:
+  source: src/http/ngx_http_core_module.c:ngx_http_core_types
+use:
+  args: [literal]
+  source: src/event/ngx_event.c:ngx_event_use
+user:
+  args: [literal, literal]
+  source: src/core/nginx.c:ngx_set_user
+userid_domain:
+  args: [literal]
+  source: src/http/modules/ngx_http_userid_filter_module.c:ngx_conf_set_str_slot
+userid_expires:
+  args: [literal]
+  source: src/http/modules/ngx_http_userid_filter_module.c:ngx_http_userid_expires
+userid_mark:
+  args: [literal]
+  source: src/http/modules/ngx_http_userid_filter_module.c:ngx_http_userid_mark
+userid_name:
+  args: [literal]
+  source: src/http/modules/ngx_http_userid_filter_module.c:ngx_conf_set_str_slot
+userid_p3p:
+  args: [literal]
+  source: src/http/modules/ngx_http_userid_filter_module.c:ngx_conf_set_str_slot
+userid_path:
+  args: [literal]
+  source: src/http/modules/ngx_http_userid_filter_module.c:ngx_conf_set_str_slot
+valid_referers:
+  pick: referers
+  source: src/http/modules/ngx_http_referer_module.c:ngx_http_valid_referers
+worker_connections:
+  args: [literal]
+  source: src/event/ngx_event.c:ngx_event_connections
+worker_cpu_affinity:
+  rest: literal
+  source: src/core/nginx.c:ngx_set_cpu_affinity
+worker_priority:
+  args: [literal]
+  source: src/core/nginx.c:ngx_set_priority
+worker_processes:
+  args: [literal]
+  source: src/core/nginx.c:ngx_set_worker_processes
+working_directory:
+  args: [file-path]
+  source: src/core/nginx.c:ngx_conf_set_str_slot
+xml_entities:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_xslt_filter_module.c:ngx_http_xslt_entities
+# unsure: the value is an XPath expression evaluated by libxslt per request; it is not a path, uri or address, but XSLT functions such as document() could read files
+xslt_param:
+  args: [literal, literal]
+  source: src/http/modules/ngx_http_xslt_filter_module.c:ngx_http_xslt_param
+xslt_string_param:
+  args: [literal, literal]
+  source: src/http/modules/ngx_http_xslt_filter_module.c:ngx_http_xslt_param
+# unsure: name=value[:name=value] parameters after the stylesheet are XPath expressions, see xslt_param
+xslt_stylesheet:
+  args: [file-path]
+  rest: literal
+  category: [read-file]
+  source: src/http/modules/ngx_http_xslt_filter_module.c:ngx_http_xslt_stylesheet
+xslt_types:
+  rest: literal
+  source: src/http/modules/ngx_http_xslt_filter_module.c:ngx_http_types_slot
+
+# upstream
+allow:
+  args: [literal]
+  source: src/http/modules/ngx_http_access_module.c:ngx_http_access_rule
+auth_http:
+  args: [upstream-url]
+  category: [upstream]
+  source: src/mail/ngx_mail_auth_http_module.c:ngx_mail_auth_http
+auth_http_header:
+  args: [literal, literal]
+  source: src/mail/ngx_mail_auth_http_module.c:ngx_mail_auth_http_header
+deny:
+  args: [literal]
+  source: src/http/modules/ngx_http_access_module.c:ngx_http_access_rule
+fastcgi_bind:
+  pick: off-or
+  args: [address, literal]
+  rest: literal
+  source: src/http/modules/ngx_http_fastcgi_module.c:ngx_http_upstream_bind_set_slot
+fastcgi_cache:
+  args: [literal]
+  source: src/http/modules/ngx_http_fastcgi_module.c:ngx_http_fastcgi_cache
+fastcgi_cache_bypass:
+  rest: literal
+  source: src/http/modules/ngx_http_fastcgi_module.c:ngx_http_set_predicate_slot
+fastcgi_cache_key:
+  args: [literal]
+  source: src/http/modules/ngx_http_fastcgi_module.c:ngx_http_fastcgi_cache_key
+fastcgi_cache_path:
+  args: [file-path]
+  rest: literal
+  params: {levels: literal, use_temp_path: literal, keys_zone: literal, inactive: time, max_size: size, min_free: size, loader_files: literal, loader_sleep: time, loader_threshold: time, manager_files: literal, manager_sleep: time, manager_threshold: time}
+  category: [cache-path]
+  source: src/http/modules/ngx_http_fastcgi_module.c:ngx_http_file_cache_set_slot
+fastcgi_cache_valid:
+  pick: last-time
+  source: src/http/modules/ngx_http_fastcgi_module.c:ngx_http_file_cache_valid_set_slot
+fastcgi_catch_stderr:
+  args: [literal]
+  source: src/http/modules/ngx_http_fastcgi_module.c:ngx_conf_set_str_array_slot
+fastcgi_hide_header:
+  args: [literal]
+  source: src/http/modules/ngx_http_fastcgi_module.c:ngx_conf_set_str_array_slot
+# unsure: the value is appended to $fastcgi_script_name when the uri ends in /, and that name usually reaches SCRIPT_FILENAME, which the backend opens; nginx itself never opens it, so index-name (as for index) rather than file-path
+fastcgi_index:
+  args: [index-name]
+  source: src/http/modules/ngx_http_fastcgi_module.c:ngx_conf_set_str_slot
+fastcgi_limit_rate:
+  args: [size]
+  source: src/http/modules/ngx_http_fastcgi_module.c:ngx_http_set_complex_value_size_slot
+fastcgi_no_cache:
+  rest: literal
+  source: src/http/modules/ngx_http_fastcgi_module.c:ngx_http_set_predicate_slot
+fastcgi_pass:
+  args: [upstream-url]
+  category: [upstream]
+  source: src/http/modules/ngx_http_fastcgi_module.c:ngx_http_fastcgi_pass
+fastcgi_pass_header:
+  args: [literal]
+  source: src/http/modules/ngx_http_fastcgi_module.c:ngx_conf_set_str_array_slot
+fastcgi_split_path_info:
+  args: [regex]
+  source: src/http/modules/ngx_http_fastcgi_module.c:ngx_http_fastcgi_split_path_info
+fastcgi_store:
+  pick: store
+  category: [serve-path, store-toggle]
+  source: src/http/modules/ngx_http_fastcgi_module.c:ngx_http_fastcgi_store
+fastcgi_temp_path:
+  args: [file-path]
+  rest: literal
+  category: [cache-path]
+  source: src/http/modules/ngx_http_fastcgi_module.c:ngx_conf_set_path_slot
+geo:
+  args: [literal, literal]
+  source: src/http/modules/ngx_http_geo_module.c:ngx_http_geo_block
+geoip_city:
+  args: [file-path, literal]
+  category: [read-file]
+  source: src/http/modules/ngx_http_geoip_module.c:ngx_http_geoip_city
+geoip_country:
+  args: [file-path, literal]
+  category: [read-file]
+  source: src/http/modules/ngx_http_geoip_module.c:ngx_http_geoip_country
+geoip_org:
+  args: [file-path, literal]
+  category: [read-file]
+  source: src/http/modules/ngx_http_geoip_module.c:ngx_http_geoip_org
+grpc_bind:
+  pick: off-or
+  args: [address, literal]
+  rest: literal
+  source: src/http/modules/ngx_http_grpc_module.c:ngx_http_upstream_bind_set_slot
+grpc_hide_header:
+  args: [literal]
+  source: src/http/modules/ngx_http_grpc_module.c:ngx_conf_set_str_array_slot
+grpc_pass:
+  args: [upstream-url]
+  category: [upstream]
+  source: src/http/modules/ngx_http_grpc_module.c:ngx_http_grpc_pass
+grpc_pass_header:
+  args: [literal]
+  source: src/http/modules/ngx_http_grpc_module.c:ngx_conf_set_str_array_slot
+grpc_set_header:
+  args: [literal, literal]
+  source: src/http/modules/ngx_http_grpc_module.c:ngx_conf_set_keyval_slot
+grpc_ssl_certificate:
+  pick: certificate
+  category: [read-file]
+  source: src/http/modules/ngx_http_grpc_module.c:ngx_http_set_complex_value_zero_slot
+grpc_ssl_certificate_cache:
+  rest: literal
+  params: {max: literal, inactive: time, valid: time}
+  source: src/http/modules/ngx_http_grpc_module.c:ngx_http_grpc_ssl_certificate_cache
+grpc_ssl_certificate_key:
+  pick: certificate
+  category: [read-file]
+  source: src/http/modules/ngx_http_grpc_module.c:ngx_http_set_complex_value_zero_slot
+grpc_ssl_ciphers:
+  args: [literal]
+  source: src/http/modules/ngx_http_grpc_module.c:ngx_conf_set_str_slot
+grpc_ssl_conf_command:
+  pick: conf-command
+  category: [read-file]
+  source: src/http/modules/ngx_http_grpc_module.c:ngx_conf_set_keyval_slot
+grpc_ssl_crl:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_grpc_module.c:ngx_conf_set_str_slot
+grpc_ssl_name:
+  args: [literal]
+  source: src/http/modules/ngx_http_grpc_module.c:ngx_http_set_complex_value_slot
+grpc_ssl_password_file:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_grpc_module.c:ngx_http_grpc_ssl_password_file
+grpc_ssl_trusted_certificate:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_grpc_module.c:ngx_conf_set_str_slot
+hash:
+  args: [literal, literal]
+  source: src/http/modules/ngx_http_upstream_hash_module.c:ngx_http_upstream_hash
+http2_idle_timeout:
+  args: [time]
+  source: src/http/v2/ngx_http_v2_module.c:ngx_conf_set_msec_slot
+http2_max_concurrent_pushes:
+  args: [literal]
+  source: src/http/v2/ngx_http_v2_module.c:ngx_conf_set_num_slot
+http2_max_field_size:
+  args: [size]
+  source: src/http/v2/ngx_http_v2_module.c:ngx_conf_set_size_slot
+http2_max_header_size:
+  args: [size]
+  source: src/http/v2/ngx_http_v2_module.c:ngx_conf_set_size_slot
+http2_max_requests:
+  args: [literal]
+  source: src/http/v2/ngx_http_v2_module.c:ngx_conf_set_num_slot
+# unsure: in 1.18 the uri starts a pushed stream parsed like a request line (ngx_http_v2_push_stream, ngx_http_v2_parse_path), which splits the query and normalizes the path; uri is the stricter of uri and uri-split. Latest nginx ignores the directive (ngx_http_v2_obsolete)
+http2_push:
+  pick: off-or
+  args: [uri]
+  source: src/http/v2/ngx_http_v2_module.c:ngx_http_v2_push
+http2_push_preload:
+  args: [literal]
+  source: src/http/v2/ngx_http_v2_module.c:ngx_conf_set_flag_slot
+http2_recv_timeout:
+  args: [time]
+  source: src/http/v2/ngx_http_v2_module.c:ngx_conf_set_msec_slot
+imap_capabilities:
+  rest: literal
+  source: src/mail/ngx_mail_imap_module.c:ngx_mail_capabilities
+ip_hash:
+  source: src/http/modules/ngx_http_upstream_ip_hash_module.c:ngx_http_upstream_ip_hash
+keepalive:
+  args: [literal, literal]
+  source: src/http/modules/ngx_http_upstream_keepalive_module.c:ngx_http_upstream_keepalive
+keepalive_timeout:
+  args: [time, time]
+  source: src/http/ngx_http_core_module.c:ngx_http_core_keepalive
+least_conn:
+  source: src/http/modules/ngx_http_upstream_least_conn_module.c:ngx_http_upstream_least_conn
+least_time:
+  args: [literal, literal]
+  source: src/http/modules/ngx_http_upstream_least_time_module.c:ngx_http_upstream_least_time
+limit_conn:
+  args: [literal, literal]
+  source: src/http/modules/ngx_http_limit_conn_module.c:ngx_http_limit_conn
+limit_conn_zone:
+  args: [literal, literal]
+  params: {zone: literal}
+  source: src/http/modules/ngx_http_limit_conn_module.c:ngx_http_limit_conn_zone
+listen:
+  args: [address]
+  rest: literal
+  params: {backlog: literal, rcvbuf: size, sndbuf: size, accept_filter: literal, setfib: literal, fastopen: literal, ipv6only: literal, so_keepalive: literal}
+  source: src/http/ngx_http_core_module.c:ngx_http_core_listen
+log_format:
+  args: [literal]
+  rest: literal
+  params: {escape: literal}
+  source: src/http/modules/ngx_http_log_module.c:ngx_http_log_set_format
+mail:
+  source: src/mail/ngx_mail.c:ngx_mail_block
+map:
+  args: [literal, literal]
+  source: src/http/modules/ngx_http_map_module.c:ngx_http_map_block
+memcached_bind:
+  pick: off-or
+  args: [address, literal]
+  rest: literal
+  source: src/http/modules/ngx_http_memcached_module.c:ngx_http_upstream_bind_set_slot
+memcached_pass:
+  args: [upstream-url]
+  category: [upstream]
+  source: src/http/modules/ngx_http_memcached_module.c:ngx_http_memcached_pass
+open_log_file_cache:
+  rest: literal
+  params: {max: literal, inactive: time, min_uses: literal, valid: time}
+  source: src/http/modules/ngx_http_log_module.c:ngx_http_log_open_file_cache
+pass:
+  args: [address]
+  category: [upstream]
+  source: src/stream/ngx_stream_pass_module.c:ngx_stream_pass
+pop3_capabilities:
+  rest: literal
+  source: src/mail/ngx_mail_pop3_module.c:ngx_mail_capabilities
+protocol:
+  args: [literal]
+  source: src/mail/ngx_mail_core_module.c:ngx_mail_core_protocol
+proxy_bind:
+  pick: off-or
+  args: [address, literal]
+  rest: literal
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_upstream_bind_set_slot
+proxy_cache:
+  args: [literal]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_proxy_cache
+proxy_cache_bypass:
+  rest: literal
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_set_predicate_slot
+proxy_cache_key:
+  args: [literal]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_proxy_cache_key
+proxy_cache_path:
+  args: [file-path]
+  rest: literal
+  params: {levels: literal, use_temp_path: literal, keys_zone: literal, inactive: time, max_size: size, min_free: size, loader_files: literal, loader_sleep: time, loader_threshold: time, manager_files: literal, manager_sleep: time, manager_threshold: time}
+  category: [cache-path]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_file_cache_set_slot
+proxy_cache_valid:
+  pick: last-time
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_file_cache_valid_set_slot
+proxy_cookie_domain:
+  pick: tilde-regex
+  args: [regex-captures, literal]
+  rest: literal
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_proxy_cookie_domain
+proxy_cookie_flags:
+  pick: tilde-regex
+  args: [regex-captures, literal]
+  rest: literal
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_proxy_cookie_flags
+proxy_cookie_path:
+  pick: tilde-regex
+  args: [regex-captures, literal]
+  rest: literal
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_proxy_cookie_path
+proxy_download_rate:
+  args: [size]
+  source: src/stream/ngx_stream_proxy_module.c:ngx_stream_set_complex_value_size_slot
+proxy_hide_header:
+  args: [literal]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_conf_set_str_array_slot
+proxy_limit_rate:
+  args: [size]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_set_complex_value_size_slot
+proxy_method:
+  args: [literal]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_set_complex_value_slot
+proxy_no_cache:
+  rest: literal
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_set_predicate_slot
+proxy_pass_header:
+  args: [literal]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_conf_set_str_array_slot
+proxy_redirect:
+  pick: tilde-regex
+  args: [regex-captures, redirect-url]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_proxy_redirect
+proxy_set_body:
+  args: [literal]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_conf_set_str_slot
+proxy_set_header:
+  args: [literal, literal]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_conf_set_keyval_slot
+proxy_ssl_alpn:
+  rest: literal
+  source: src/stream/ngx_stream_proxy_module.c:ngx_stream_proxy_ssl_alpn_set_slot
+proxy_ssl_certificate:
+  pick: certificate
+  category: [read-file]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_set_complex_value_zero_slot
+proxy_ssl_certificate_cache:
+  rest: literal
+  params: {max: literal, inactive: time, valid: time}
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_proxy_ssl_certificate_cache
+proxy_ssl_certificate_key:
+  pick: certificate
+  category: [read-file]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_set_complex_value_zero_slot
+proxy_ssl_ciphers:
+  args: [literal]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_conf_set_str_slot
+proxy_ssl_conf_command:
+  pick: conf-command
+  category: [read-file]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_conf_set_keyval_slot
+proxy_ssl_crl:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_conf_set_str_slot
+proxy_ssl_name:
+  args: [literal]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_set_complex_value_slot
+proxy_ssl_password_file:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_proxy_ssl_password_file
+proxy_ssl_trusted_certificate:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_conf_set_str_slot
+proxy_store:
+  pick: store
+  category: [serve-path, store-toggle]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_http_proxy_store
+proxy_temp_path:
+  args: [file-path]
+  rest: literal
+  category: [cache-path]
+  source: src/http/modules/ngx_http_proxy_module.c:ngx_conf_set_path_slot
+proxy_upload_rate:
+  args: [size]
+  source: src/stream/ngx_stream_proxy_module.c:ngx_stream_set_complex_value_size_slot
+quic_host_key:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/v3/ngx_http_v3_module.c:ngx_http_quic_host_key
+random:
+  rest: literal
+  source: src/http/modules/ngx_http_upstream_random_module.c:ngx_http_upstream_random
+resolver:
+  rest: address
+  params: {valid: time, ipv4: literal, ipv6: literal}
+  source: src/core/ngx_resolver.c:ngx_resolver_create
+scgi_bind:
+  pick: off-or
+  args: [address, literal]
+  rest: literal
+  source: src/http/modules/ngx_http_scgi_module.c:ngx_http_upstream_bind_set_slot
+scgi_cache:
+  args: [literal]
+  source: src/http/modules/ngx_http_scgi_module.c:ngx_http_scgi_cache
+scgi_cache_bypass:
+  rest: literal
+  source: src/http/modules/ngx_http_scgi_module.c:ngx_http_set_predicate_slot
+scgi_cache_key:
+  args: [literal]
+  source: src/http/modules/ngx_http_scgi_module.c:ngx_http_scgi_cache_key
+scgi_cache_path:
+  args: [file-path]
+  rest: literal
+  params: {levels: literal, use_temp_path: literal, keys_zone: literal, inactive: time, max_size: size, min_free: size, loader_files: literal, loader_sleep: time, loader_threshold: time, manager_files: literal, manager_sleep: time, manager_threshold: time}
+  category: [cache-path]
+  source: src/http/modules/ngx_http_scgi_module.c:ngx_http_file_cache_set_slot
+scgi_cache_valid:
+  pick: last-time
+  source: src/http/modules/ngx_http_scgi_module.c:ngx_http_file_cache_valid_set_slot
+scgi_hide_header:
+  args: [literal]
+  source: src/http/modules/ngx_http_scgi_module.c:ngx_conf_set_str_array_slot
+scgi_limit_rate:
+  args: [size]
+  source: src/http/modules/ngx_http_scgi_module.c:ngx_http_set_complex_value_size_slot
+scgi_no_cache:
+  rest: literal
+  source: src/http/modules/ngx_http_scgi_module.c:ngx_http_set_predicate_slot
+scgi_pass:
+  args: [upstream-url]
+  category: [upstream]
+  source: src/http/modules/ngx_http_scgi_module.c:ngx_http_scgi_pass
+scgi_pass_header:
+  args: [literal]
+  source: src/http/modules/ngx_http_scgi_module.c:ngx_conf_set_str_array_slot
+scgi_store:
+  pick: store
+  category: [serve-path, store-toggle]
+  source: src/http/modules/ngx_http_scgi_module.c:ngx_http_scgi_store
+scgi_temp_path:
+  args: [file-path]
+  rest: literal
+  category: [cache-path]
+  source: src/http/modules/ngx_http_scgi_module.c:ngx_conf_set_path_slot
+set:
+  args: [literal, literal]
+  source: src/http/modules/ngx_http_rewrite_module.c:ngx_http_rewrite_set
+set_real_ip_from:
+  args: [literal]
+  source: src/http/modules/ngx_http_realip_module.c:ngx_http_realip_from
+smtp_capabilities:
+  rest: literal
+  source: src/mail/ngx_mail_smtp_module.c:ngx_mail_capabilities
+spdy_chunk_size:
+  args: [literal]
+  source: src/http/v2/ngx_http_v2_module.c:ngx_http_v2_spdy_deprecated
+spdy_headers_comp:
+  args: [literal]
+  source: src/http/v2/ngx_http_v2_module.c:ngx_http_v2_spdy_deprecated
+spdy_keepalive_timeout:
+  args: [literal]
+  source: src/http/v2/ngx_http_v2_module.c:ngx_http_v2_spdy_deprecated
+spdy_max_concurrent_streams:
+  args: [literal]
+  source: src/http/v2/ngx_http_v2_module.c:ngx_http_v2_spdy_deprecated
+spdy_pool_size:
+  args: [literal]
+  source: src/http/v2/ngx_http_v2_module.c:ngx_http_v2_spdy_deprecated
+spdy_recv_buffer_size:
+  args: [literal]
+  source: src/http/v2/ngx_http_v2_module.c:ngx_http_v2_spdy_deprecated
+spdy_recv_timeout:
+  args: [literal]
+  source: src/http/v2/ngx_http_v2_module.c:ngx_http_v2_spdy_deprecated
+spdy_streams_index_size:
+  args: [literal]
+  source: src/http/v2/ngx_http_v2_module.c:ngx_http_v2_spdy_deprecated
+split_clients:
+  args: [literal, literal]
+  source: src/http/modules/ngx_http_split_clients_module.c:ngx_conf_split_clients_block
+ssl:
+  args: [literal]
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_http_ssl_enable
+ssl_alpn:
+  rest: literal
+  source: src/stream/ngx_stream_ssl_module.c:ngx_stream_ssl_alpn
+ssl_certificate_cache:
+  rest: literal
+  params: {max: literal, inactive: time, valid: time}
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_http_ssl_certificate_cache
+ssl_ciphers:
+  args: [literal]
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_conf_set_str_slot
+ssl_client_certificate:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_conf_set_str_slot
+ssl_conf_command:
+  pick: conf-command
+  category: [read-file]
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_conf_set_keyval_slot
+ssl_crl:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_conf_set_str_slot
+ssl_dhparam:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_conf_set_str_slot
+ssl_ecdh_curve:
+  args: [literal]
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_conf_set_str_slot
+ssl_ech_file:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_conf_set_str_array_slot
+ssl_ocsp_cache:
+  args: [literal]
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_http_ssl_ocsp_cache
+ssl_ocsp_responder:
+  args: [upstream-url]
+  category: [upstream]
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_conf_set_str_slot
+ssl_password_file:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_http_ssl_password_file
+ssl_session_cache:
+  rest: literal
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_http_ssl_session_cache
+ssl_session_ticket_key:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_conf_set_str_array_slot
+ssl_stapling_file:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_conf_set_str_slot
+ssl_stapling_responder:
+  args: [upstream-url]
+  category: [upstream]
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_conf_set_str_slot
+ssl_trusted_certificate:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_ssl_module.c:ngx_conf_set_str_slot
+starttls:
+  args: [literal]
+  source: src/mail/ngx_mail_ssl_module.c:ngx_mail_ssl_starttls
+sticky:
+  args: [literal, literal]
+  rest: literal
+  params: {domain: literal, path: literal, expires: literal, samesite: literal, zone: literal, timeout: time, create: literal, lookup: literal}
+  source: src/http/modules/ngx_http_upstream_sticky_module.c:ngx_http_upstream_sticky
+stream:
+  source: src/stream/ngx_stream.c:ngx_stream_block
+upstream:
+  args: [literal]
+  source: src/http/ngx_http_upstream.c:ngx_http_upstream
+uwsgi_bind:
+  pick: off-or
+  args: [address, literal]
+  rest: literal
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_http_upstream_bind_set_slot
+uwsgi_cache:
+  args: [literal]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_http_uwsgi_cache
+uwsgi_cache_bypass:
+  rest: literal
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_http_set_predicate_slot
+uwsgi_cache_key:
+  args: [literal]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_http_uwsgi_cache_key
+uwsgi_cache_path:
+  args: [file-path]
+  rest: literal
+  params: {levels: literal, use_temp_path: literal, keys_zone: literal, inactive: time, max_size: size, min_free: size, loader_files: literal, loader_sleep: time, loader_threshold: time, manager_files: literal, manager_sleep: time, manager_threshold: time}
+  category: [cache-path]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_http_file_cache_set_slot
+uwsgi_cache_valid:
+  pick: last-time
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_http_file_cache_valid_set_slot
+uwsgi_hide_header:
+  args: [literal]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_conf_set_str_array_slot
+uwsgi_limit_rate:
+  args: [size]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_http_set_complex_value_size_slot
+uwsgi_no_cache:
+  rest: literal
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_http_set_predicate_slot
+uwsgi_pass:
+  args: [upstream-url]
+  category: [upstream]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_http_uwsgi_pass
+uwsgi_pass_header:
+  args: [literal]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_conf_set_str_array_slot
+uwsgi_ssl_certificate:
+  pick: certificate
+  category: [read-file]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_http_set_complex_value_zero_slot
+uwsgi_ssl_certificate_cache:
+  rest: literal
+  params: {max: literal, inactive: time, valid: time}
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_http_uwsgi_ssl_certificate_cache
+uwsgi_ssl_certificate_key:
+  pick: certificate
+  category: [read-file]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_http_set_complex_value_zero_slot
+uwsgi_ssl_ciphers:
+  args: [literal]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_conf_set_str_slot
+uwsgi_ssl_conf_command:
+  pick: conf-command
+  category: [read-file]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_conf_set_keyval_slot
+uwsgi_ssl_crl:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_conf_set_str_slot
+uwsgi_ssl_name:
+  args: [literal]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_http_set_complex_value_slot
+uwsgi_ssl_password_file:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_http_uwsgi_ssl_password_file
+uwsgi_ssl_trusted_certificate:
+  args: [file-path]
+  category: [read-file]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_conf_set_str_slot
+uwsgi_store:
+  pick: store
+  category: [serve-path, store-toggle]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_http_uwsgi_store
+uwsgi_string:
+  args: [literal]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_conf_set_str_slot
+uwsgi_temp_path:
+  args: [file-path]
+  rest: literal
+  category: [cache-path]
+  source: src/http/modules/ngx_http_uwsgi_module.c:ngx_conf_set_path_slot
+zone:
+  args: [literal, size]
+  source: src/http/modules/ngx_http_upstream_zone_module.c:ngx_http_upstream_zone
+
+# scripting
+access_by_lua:
+  args: [opaque]
+  category: [scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_access_by_lua
+access_by_lua_block:
+  rest: opaque
+  category: [scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_access_by_lua_block
+access_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_access_by_lua
+array_join:
+  args: [literal, literal]
+  rest: literal
+  params: {to: literal}
+  source: array_var/src/ngx_http_array_var_module.c:ngx_http_array_join
+balancer_by_lua_block:
+  rest: opaque
+  category: [scripting]
+  source: lua/src/ngx_http_lua_balancer.c:ngx_http_lua_balancer_by_lua_block
+balancer_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_balancer.c:ngx_http_lua_balancer_by_lua
+balancer_keepalive:
+  args: [literal]
+  source: lua/src/ngx_http_lua_balancer.c:ngx_http_lua_balancer_keepalive
+body_filter_by_lua:
+  args: [opaque]
+  category: [scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_body_filter_by_lua
+body_filter_by_lua_block:
+  rest: opaque
+  category: [scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_body_filter_by_lua_block
+body_filter_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_body_filter_by_lua
+content_by_lua:
+  args: [opaque]
+  category: [scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_content_by_lua
+content_by_lua_block:
+  rest: opaque
+  category: [scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_content_by_lua_block
+content_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_content_by_lua
+exit_worker_by_lua_block:
+  rest: opaque
+  category: [scripting, startup-code]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_exit_worker_by_lua_block
+exit_worker_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting, startup-code]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_exit_worker_by_lua
+header_filter_by_lua:
+  args: [opaque]
+  category: [scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_header_filter_by_lua
+header_filter_by_lua_block:
+  rest: opaque
+  category: [scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_header_filter_by_lua_block
+header_filter_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_header_filter_by_lua
+init_by_lua:
+  args: [opaque]
+  category: [scripting, startup-code]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_init_by_lua
+init_by_lua_block:
+  rest: opaque
+  category: [scripting, startup-code]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_init_by_lua_block
+init_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting, startup-code]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_init_by_lua
+init_worker_by_lua:
+  args: [opaque]
+  category: [scripting, startup-code]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_init_worker_by_lua
+init_worker_by_lua_block:
+  rest: opaque
+  category: [scripting, startup-code]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_init_worker_by_lua_block
+init_worker_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting, startup-code]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_init_worker_by_lua
+js_access:
+  args: [literal]
+  category: [scripting]
+  source: njs/nginx/ngx_http_js_module.c:ngx_http_js_access
+js_body_filter:
+  args: [literal]
+  params: {buffer_type: literal}
+  category: [scripting]
+  source: njs/nginx/ngx_http_js_module.c:ngx_http_js_body_filter_set
+js_content:
+  args: [literal]
+  category: [scripting]
+  source: njs/nginx/ngx_http_js_module.c:ngx_http_js_content
+js_engine:
+  rest: literal
+  source: njs/nginx/ngx_js.c:ngx_js_engine
+js_fetch_ciphers:
+  args: [literal]
+  source: njs/nginx/ngx_http_js_module.c:ngx_conf_set_str_slot
+js_fetch_conf_command:
+  args: [literal, literal]
+  source: njs/nginx/ngx_http_js_module.c:ngx_conf_set_keyval_slot
+js_fetch_proxy:
+  args: [upstream-url]
+  category: [upstream]
+  source: njs/nginx/ngx_http_js_module.c:ngx_http_js_fetch_proxy
+js_fetch_trusted_certificate:
+  args: [file-path]
+  category: [read-file]
+  source: njs/nginx/ngx_http_js_module.c:ngx_conf_set_str_slot
+js_filter:
+  args: [literal]
+  category: [scripting]
+  source: njs/nginx/ngx_stream_js_module.c:ngx_conf_set_str_slot
+js_header_filter:
+  args: [literal]
+  category: [scripting]
+  source: njs/nginx/ngx_http_js_module.c:ngx_conf_set_str_slot
+js_import:
+  pick: import
+  category: [read-file, scripting]
+  source: njs/nginx/ngx_js.c:ngx_js_import
+js_load_http_native_module:
+  args: [file-path, literal, literal]
+  category: [read-file, scripting, startup-code]
+  source: njs/nginx/ngx_js.c:ngx_js_core_load_native_module
+js_load_stream_native_module:
+  args: [file-path, literal, literal]
+  category: [read-file, scripting, startup-code]
+  source: njs/nginx/ngx_js.c:ngx_js_core_load_native_module
+js_path:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: njs/nginx/ngx_http_js_module.c:ngx_conf_set_str_array_slot
+js_periodic:
+  args: [literal]
+  params: {interval: time, jitter: time, worker_affinity: literal}
+  category: [scripting]
+  source: njs/nginx/ngx_http_js_module.c:ngx_http_js_periodic
+js_preload_object:
+  pick: import
+  category: [read-file, scripting]
+  source: njs/nginx/ngx_js.c:ngx_js_preload_object
+js_preread:
+  args: [literal]
+  category: [scripting]
+  source: njs/nginx/ngx_stream_js_module.c:ngx_conf_set_str_slot
+js_set:
+  args: [literal, literal, literal]
+  category: [scripting]
+  source: njs/nginx/ngx_http_js_module.c:ngx_http_js_set
+js_shared_dict_zone:
+  rest: literal
+  params: {zone: literal, timeout: time, type: literal, state: file-path}
+  category: [cache-path, read-file]
+  source: njs/nginx/ngx_js_shared_dict.c:ngx_js_shared_dict_zone
+js_var:
+  args: [literal, literal]
+  source: njs/nginx/ngx_http_js_module.c:ngx_http_js_var
+log_by_lua:
+  args: [opaque]
+  category: [scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_log_by_lua
+log_by_lua_block:
+  rest: opaque
+  category: [scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_log_by_lua_block
+log_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_log_by_lua
+lua_add_variable:
+  args: [literal]
+  source: stream_lua/src/ngx_stream_lua_directive.c:ngx_stream_lua_add_variable
+lua_capture_error_log:
+  args: [size]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_capture_error_log
+lua_code_cache:
+  args: [literal]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_code_cache
+lua_fake_shm:
+  args: [literal, size]
+  source: lua/t/data/fake-shm-module/ngx_http_lua_fake_shm_module.c:ngx_http_lua_fake_shm
+lua_load_resty_core:
+  args: [literal]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_load_resty_core
+lua_malloc_trim:
+  args: [literal]
+  source: lua/src/ngx_http_lua_module.c:ngx_http_lua_malloc_trim
+# unsure: the value is a ;-separated list of ?-templates (and ;; for the default path) that require() searches for C modules to dlopen, not a single path
+lua_package_cpath:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_package_cpath
+# unsure: the value is a ;-separated list of ?-templates (and ;; for the default path) that require() searches for Lua modules, not a single path
+lua_package_path:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_package_path
+lua_regex_cache_max_entries:
+  args: [literal]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_regex_cache_max_entries
+lua_regex_match_limit:
+  args: [literal]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_regex_match_limit
+lua_shared_dict:
+  args: [literal, size]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_shared_dict
+lua_ssl_certificate:
+  pick: certificate
+  category: [read-file]
+  source: lua/src/ngx_http_lua_module.c:ngx_http_lua_set_ssl
+lua_ssl_certificate_key:
+  pick: certificate
+  category: [read-file]
+  source: lua/src/ngx_http_lua_module.c:ngx_http_lua_set_ssl
+lua_ssl_ciphers:
+  args: [literal]
+  source: lua/src/ngx_http_lua_module.c:ngx_conf_set_str_slot
+lua_ssl_conf_command:
+  args: [literal, literal]
+  source: lua/src/ngx_http_lua_module.c:ngx_conf_set_keyval_slot
+lua_ssl_crl:
+  args: [file-path]
+  category: [read-file]
+  source: lua/src/ngx_http_lua_module.c:ngx_http_lua_set_ssl
+# unsure: a file nginx opens for append and writes TLS secrets into; log-path category chosen since it is written, not read
+lua_ssl_key_log:
+  args: [file-path]
+  category: [log-path]
+  source: lua/src/ngx_http_lua_module.c:ngx_http_lua_ssl_key_log
+lua_ssl_trusted_certificate:
+  args: [file-path]
+  category: [read-file]
+  source: lua/src/ngx_http_lua_module.c:ngx_http_lua_set_ssl
+precontent_by_lua_block:
+  rest: opaque
+  category: [scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_precontent_by_lua_block
+precontent_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_precontent_by_lua
+preread_by_lua_block:
+  rest: opaque
+  category: [scripting]
+  source: stream_lua/src/ngx_stream_lua_directive.c:ngx_stream_lua_preread_by_lua_block
+preread_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: stream_lua/src/ngx_stream_lua_directive.c:ngx_stream_lua_preread_by_lua
+proxy_ssl_certificate_by_lua_block:
+  rest: opaque
+  category: [scripting]
+  source: lua/src/ngx_http_lua_proxy_ssl_certby.c:ngx_http_lua_proxy_ssl_cert_by_lua_block
+proxy_ssl_certificate_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_proxy_ssl_certby.c:ngx_http_lua_proxy_ssl_cert_by_lua
+proxy_ssl_verify_by_lua_block:
+  rest: opaque
+  category: [scripting]
+  source: lua/src/ngx_http_lua_proxy_ssl_verifyby.c:ngx_http_lua_proxy_ssl_verify_by_lua_block
+proxy_ssl_verify_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_proxy_ssl_verifyby.c:ngx_http_lua_proxy_ssl_verify_by_lua
+rewrite_by_lua:
+  args: [opaque]
+  category: [scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_rewrite_by_lua
+rewrite_by_lua_block:
+  rest: opaque
+  category: [scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_rewrite_by_lua_block
+rewrite_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_rewrite_by_lua
+server_rewrite_by_lua_block:
+  rest: opaque
+  category: [scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_server_rewrite_by_lua_block
+server_rewrite_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_server_rewrite_by_lua
+set_base32_alphabet:
+  args: [literal]
+  source: set_misc/src/ngx_http_set_misc_module.c:ngx_http_set_misc_base32_alphabet
+set_by_lua:
+  args: [literal, opaque]
+  rest: literal
+  category: [scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_set_by_lua
+set_by_lua_block:
+  args: [literal]
+  rest: opaque
+  category: [scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_set_by_lua_block
+set_by_lua_file:
+  args: [literal, file-path]
+  rest: literal
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_set_by_lua_file
+set_decode_base32:
+  args: [literal, literal]
+  source: set_misc/src/ngx_http_set_misc_module.c:ndk_set_var_value
+set_encode_base32:
+  args: [literal, literal]
+  source: set_misc/src/ngx_http_set_misc_module.c:ndk_set_var_value
+set_formatted_gmt_time:
+  args: [literal, literal]
+  source: set_misc/src/ngx_http_set_misc_module.c:ndk_set_var_value
+set_formatted_local_time:
+  args: [literal, literal]
+  source: set_misc/src/ngx_http_set_misc_module.c:ndk_set_var_value
+set_hashed_upstream:
+  args: [literal, literal, literal]
+  source: set_misc/src/ngx_http_set_hashed_upstream.c:ngx_http_set_hashed_upstream
+set_local_today:
+  args: [literal]
+  source: set_misc/src/ngx_http_set_misc_module.c:ndk_set_var_value
+ssl_certificate_by_lua_block:
+  rest: opaque
+  category: [scripting]
+  source: lua/src/ngx_http_lua_ssl_certby.c:ngx_http_lua_ssl_cert_by_lua_block
+ssl_certificate_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_ssl_certby.c:ngx_http_lua_ssl_cert_by_lua
+ssl_client_hello_by_lua_block:
+  rest: opaque
+  category: [scripting]
+  source: lua/src/ngx_http_lua_ssl_client_helloby.c:ngx_http_lua_ssl_client_hello_by_lua_block
+ssl_client_hello_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_ssl_client_helloby.c:ngx_http_lua_ssl_client_hello_by_lua
+ssl_session_fetch_by_lua_block:
+  rest: opaque
+  category: [scripting]
+  source: lua/src/ngx_http_lua_ssl_session_fetchby.c:ngx_http_lua_ssl_sess_fetch_by_lua_block
+ssl_session_fetch_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_ssl_session_fetchby.c:ngx_http_lua_ssl_sess_fetch_by_lua
+ssl_session_store_by_lua_block:
+  rest: opaque
+  category: [scripting]
+  source: lua/src/ngx_http_lua_ssl_session_storeby.c:ngx_http_lua_ssl_sess_store_by_lua_block
+ssl_session_store_by_lua_file:
+  args: [file-path]
+  category: [read-file, scripting]
+  source: lua/src/ngx_http_lua_ssl_session_storeby.c:ngx_http_lua_ssl_sess_store_by_lua
+
+# openresty
+echo:
+  rest: literal
+  source: echo/src/ngx_http_echo_echo.c:ngx_http_echo_exec_echo
+echo_abort_parent:
+  source: echo/src/ngx_http_echo_module.c:ngx_http_echo_echo_abort_parent
+echo_after_body:
+  rest: literal
+  source: echo/src/ngx_http_echo_filter.c:ngx_http_echo_body_filter
+echo_before_body:
+  rest: literal
+  source: echo/src/ngx_http_echo_filter.c:ngx_http_echo_body_filter
+echo_blocking_sleep:
+  args: [literal]
+  source: echo/src/ngx_http_echo_sleep.c:ngx_http_echo_exec_echo_blocking_sleep
+echo_duplicate:
+  args: [literal]
+  rest: literal
+  source: echo/src/ngx_http_echo_echo.c:ngx_http_echo_exec_echo_duplicate
+echo_end:
+  source: echo/src/ngx_http_echo_module.c:ngx_http_echo_echo_end
+# unsure: the first argument is a uri split at ? by ngx_http_parse_unsafe_uri, or an @name passed to
+# ngx_http_named_location; no picker chooses between the two, so @name values are checked as uri-split
+echo_exec:
+  pick: named-or
+  args: [uri-split, literal]
+  source: echo/src/ngx_http_echo_subrequest.c:ngx_http_echo_exec_exec
+echo_flush:
+  source: echo/src/ngx_http_echo_module.c:ngx_http_echo_echo_flush
+echo_foreach_split:
+  args: [literal]
+  rest: literal
+  source: echo/src/ngx_http_echo_foreach.c:ngx_http_echo_exec_echo_foreach_split
+echo_location:
+  args: [uri-split, literal]
+  source: echo/src/ngx_http_echo_location.c:ngx_http_echo_exec_echo_location
+echo_location_async:
+  args: [uri-split, literal]
+  source: echo/src/ngx_http_echo_location.c:ngx_http_echo_exec_echo_location_async
+echo_read_request_body:
+  source: echo/src/ngx_http_echo_module.c:ngx_http_echo_echo_read_request_body
+echo_request_body:
+  source: echo/src/ngx_http_echo_module.c:ngx_http_echo_echo_request_body
+echo_reset_timer:
+  source: echo/src/ngx_http_echo_module.c:ngx_http_echo_echo_reset_timer
+echo_sleep:
+  args: [literal]
+  source: echo/src/ngx_http_echo_sleep.c:ngx_http_echo_exec_echo_sleep
+# unsure: after the method and uri come -q <query>, -b <body> and -f <file> option pairs; the file after -f is opened
+# per request with ngx_open_cached_file, and the schema cannot key a kind on the preceding flag, so every option
+# argument is file-path (refuses -q and -b values outside the allowed directories)
+echo_subrequest:
+  pick: echo-flags
+  category: [read-file]
+  source: echo/src/ngx_http_echo_subrequest.c:ngx_http_echo_parse_subrequest_spec
+echo_subrequest_async:
+  pick: echo-flags
+  category: [read-file]
+  source: echo/src/ngx_http_echo_subrequest.c:ngx_http_echo_parse_subrequest_spec
+encrypted_session_expires:
+  args: [time]
+  source: encrypted_session/src/ngx_http_encrypted_session_module.c:ngx_http_encrypted_session_expires
+encrypted_session_iv:
+  args: [literal]
+  source: encrypted_session/src/ngx_http_encrypted_session_module.c:ngx_http_encrypted_session_iv
+encrypted_session_key:
+  args: [literal]
+  source: encrypted_session/src/ngx_http_encrypted_session_module.c:ngx_http_encrypted_session_key
+memc_cmds_allowed:
+  rest: literal
+  source: memc/src/ngx_http_memc_module.c:ngx_http_memc_cmds_allowed
+memc_pass:
+  args: [upstream-url]
+  category: [upstream]
+  source: memc/src/ngx_http_memc_module.c:ngx_http_memc_pass
+memc_upstream_fail_timeout:
+  args: [time]
+  source: memc/src/ngx_http_memc_module.c:ngx_http_memc_upstream_fail_timeout_unsupported
+memc_upstream_max_fails:
+  args: [literal]
+  source: memc/src/ngx_http_memc_module.c:ngx_http_memc_upstream_max_fails_unsupported
+more_clear_headers:
+  rest: literal
+  source: headers_more/src/ngx_http_headers_more_headers_out.c:ngx_http_headers_more_clear_headers
+more_clear_input_headers:
+  rest: literal
+  source: headers_more/src/ngx_http_headers_more_headers_in.c:ngx_http_headers_more_clear_input_headers
+more_set_headers:
+  rest: literal
+  source: headers_more/src/ngx_http_headers_more_headers_out.c:ngx_http_headers_more_set_headers
+more_set_input_headers:
+  rest: literal
+  source: headers_more/src/ngx_http_headers_more_headers_in.c:ngx_http_headers_more_set_input_headers
+rds_csv:
+  args: [literal]
+  source: rds_csv/src/ngx_http_rds_csv_filter_module.c:ngx_http_rds_csv
+rds_csv_content_type:
+  args: [literal]
+  source: rds_csv/src/ngx_http_rds_csv_filter_module.c:ngx_conf_set_str_slot
+rds_csv_field_separator:
+  args: [literal]
+  source: rds_csv/src/ngx_http_rds_csv_filter_module.c:ngx_http_rds_csv_field_separator
+rds_csv_row_terminator:
+  args: [literal]
+  source: rds_csv/src/ngx_http_rds_csv_filter_module.c:ngx_http_rds_csv_row_terminator
+rds_json:
+  args: [literal]
+  source: rds_json/src/ngx_http_rds_json_filter_module.c:ngx_http_rds_json
+rds_json_content_type:
+  args: [literal]
+  source: rds_json/src/ngx_http_rds_json_filter_module.c:ngx_conf_set_str_slot
+rds_json_errcode_key:
+  args: [literal]
+  source: rds_json/src/ngx_http_rds_json_filter_module.c:ngx_http_rds_json_errcode_key
+rds_json_errstr_key:
+  args: [literal]
+  source: rds_json/src/ngx_http_rds_json_filter_module.c:ngx_http_rds_json_errstr_key
+rds_json_ret:
+  args: [literal]
+  rest: literal
+  source: rds_json/src/ngx_http_rds_json_filter_module.c:ngx_http_rds_json_ret
+rds_json_root:
+  args: [literal]
+  source: rds_json/src/ngx_http_rds_json_filter_module.c:ngx_http_rds_json_root
+rds_json_success_property:
+  args: [literal]
+  source: rds_json/src/ngx_http_rds_json_filter_module.c:ngx_http_rds_json_success_property
+rds_json_user_property:
+  args: [literal, literal]
+  source: rds_json/src/ngx_http_rds_json_filter_module.c:ngx_http_rds_json_user_property
+redis2_bind:
+  pick: off-or
+  args: [address]
+  source: redis2/src/ngx_http_redis2_module.c:ngx_http_upstream_bind_set_slot
+redis2_literal_raw_query:
+  args: [literal]
+  source: redis2/src/ngx_http_redis2_module.c:ngx_conf_set_str_slot
+redis2_pass:
+  args: [upstream-url]
+  category: [upstream]
+  source: redis2/src/ngx_http_redis2_module.c:ngx_http_redis2_pass
+redis2_query:
+  rest: literal
+  source: redis2/src/ngx_http_redis2_module.c:ngx_http_redis2_query
+redis2_raw_queries:
+  args: [literal, literal]
+  source: redis2/src/ngx_http_redis2_module.c:ngx_http_redis2_raw_queries
+redis2_raw_query:
+  args: [literal]
+  source: redis2/src/ngx_http_redis2_util.c:ngx_http_redis2_set_complex_value_slot
+set_decrypt_session:
+  args: [literal, literal]
+  source: ndk/src/ndk_set_var.c:ndk_set_var_value
+set_encrypt_session:
+  args: [literal, literal]
+  source: ndk/src/ndk_set_var.c:ndk_set_var_value
+set_form_input:
+  args: [literal, literal]
+  source: form_input/src/ngx_http_form_input_module.c:ngx_http_set_form_input_conf_handler
+set_form_input_multi:
+  args: [literal, literal]
+  source: form_input/src/ngx_http_form_input_module.c:ngx_http_set_form_input_conf_handler
+srcache_fetch:
+  args: [literal, uri-split, literal]
+  source: srcache/src/ngx_http_srcache_fetch.c:ngx_http_srcache_fetch_subrequest
+srcache_fetch_skip:
+  args: [literal]
+  source: srcache/src/ngx_http_srcache_filter_module.c:ngx_http_set_complex_value_slot
+srcache_store:
+  args: [literal, uri-split, literal]
+  source: srcache/src/ngx_http_srcache_store.c:ngx_http_srcache_store_subrequest
+srcache_store_hide_header:
+  args: [literal]
+  source: srcache/src/ngx_http_srcache_filter_module.c:ngx_conf_set_str_array_slot
+srcache_store_pass_header:
+  args: [literal]
+  source: srcache/src/ngx_http_srcache_filter_module.c:ngx_conf_set_str_array_slot
+srcache_store_skip:
+  args: [literal]
+  source: srcache/src/ngx_http_srcache_filter_module.c:ngx_http_set_complex_value_slot
+srcache_store_statuses:
+  rest: literal
+  source: srcache/src/ngx_http_srcache_filter_module.c:ngx_http_srcache_store_statuses
+xss_callback_arg:
+  args: [literal]
+  source: xss/src/ngx_http_xss_filter_module.c:ngx_conf_set_str_slot
+xss_get:
+  args: [literal]
+  source: xss/src/ngx_http_xss_filter_module.c:ngx_http_xss_get
+xss_input_types:
+  rest: literal
+  source: xss/src/ngx_http_xss_filter_module.c:ngx_http_types_slot
+xss_output_type:
+  rest: literal
+  source: xss/src/ngx_http_xss_filter_module.c:ngx_conf_set_str_slot
