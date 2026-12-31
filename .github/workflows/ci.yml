@@ -10,8 +10,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
+  ci:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -26,12 +30,9 @@ jobs:
         run: go test -count=1 -race ./...
       - name: build
         run: go build -o /dev/null ./cmd/nginx-config-validator
-
-  lint:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
       - name: markdownlint
-        run: npx -y markdownlint-cli@0.50.0 -c .github/linters/.markdown-lint.yml README.md
+        if: ${{ !cancelled() }}
+        run: npx -y markdownlint-cli@0.50.0 -c .github/linters/.markdown-lint.yml "**/*.md" --ignore tmp --ignore node_modules
       - name: shellcheck
+        if: ${{ !cancelled() }}
         run: shellcheck internal/generate/generate.sh
