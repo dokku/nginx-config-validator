@@ -24,6 +24,8 @@ func TestFixedVariable(t *testing.T) {
 		{"is_request_port", false, "1.29.2", false},
 		{"is_request_port", false, "1.29.3", true},
 		{"proxy_internal_connection", false, "1.29.4", false},
+		{"proxy_internal_connection", false, "1.99.0", false},
+		{"host", false, "1.99.0", true},
 		{"ssl_preread_server_name", true, "", true},
 		{"ssl_preread_server_name", false, "", false},
 		{"request_uri", true, "", false},

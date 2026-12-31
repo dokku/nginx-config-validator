@@ -36,7 +36,8 @@ var fixedVariables = func() map[bool]map[string][]BuiltinVariable {
 }()
 
 // FixedVariable returns whether nginx defines a variable under exactly this name, not as a prefix, and does not let
-// set or map take it over, in every release from minVersion to the latest read; empty means every release. Names
+// set or map take it over, in every release from minVersion to the latest read; empty means every release, and a
+// minVersion newer than every release read means the latest. Names
 // are compared without case, as nginx does. Every other variable may be defined, or taken over, by a map in any
 // config nginx loads.
 func FixedVariable(name string, stream bool, minVersion string) bool {
@@ -48,6 +49,7 @@ func FixedVariable(name string, stream bool, minVersion string) bool {
 	if minVersion != "" && err != nil {
 		return false
 	}
+	versions := []string{}
 	for _, version := range NginxVersions() {
 		if minVersion != "" {
 			v, _ := ParseVersion(version)
@@ -55,6 +57,13 @@ func FixedVariable(name string, stream bool, minVersion string) bool {
 				continue
 			}
 		}
+		versions = append(versions, version)
+	}
+	if len(versions) == 0 {
+		all := NginxVersions()
+		versions = all[len(all)-1:]
+	}
+	for _, version := range versions {
 		found := false
 		for _, entry := range entries {
 			if (Definition{Ranges: entry.Ranges}).InVersion(version) {
