@@ -29,6 +29,7 @@ var DokkuPorted = []string{
 	"inherited-http-directive",
 	"listen-socket-option",
 	"server-name-not-allowed",
+	"shared-variable-definition",
 }
 
 // turnOffNotPorted sets every catalog rule that is not in DokkuPorted, and that the policy does not set itself, to off

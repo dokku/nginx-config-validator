@@ -171,7 +171,7 @@ func readNginx(dir string, since string) (map[string]*entry, map[string]*variabl
 			if err != nil {
 				return nil, nil, nil, err
 			}
-			for _, v := range parseVariables(source, moduleName(file)) {
+			for _, v := range append(parseVariables(source, moduleName(file)), parseAddedVariables(source, moduleName(file))...) {
 				existing, ok := variables[v.key()]
 				if !ok {
 					existing = &variableEntry{variable: v}
@@ -234,6 +234,8 @@ var (
 	stringName     = regexp.MustCompile(`^ngx_string\(\s*"([^"]+)"\s*\)$`)
 	comments       = regexp.MustCompile(`(?s)/\*.*?\*/|//[^\n]*`)
 	preprocessor   = regexp.MustCompile(`(?m)^\s*#.*$`)
+	namedString    = regexp.MustCompile(`static\s+ngx_str_t\s+(\w+)\s*=\s*ngx_string\(\s*"([^"]+)"\s*\)`)
+	addVariable    = regexp.MustCompile(`ngx_(http|stream)_add_variable\(\s*cf\s*,\s*&(\w+)\s*,([^;]*)\)\s*;`)
 )
 
 // parseCommands returns the entries of every ngx_command_t array in a C source file
@@ -302,6 +304,34 @@ func parseVariables(source string, module string) []variable {
 				Changeable: strings.Contains(fields[4], "_VAR_CHANGEABLE"),
 			})
 		}
+	}
+	return variables
+}
+
+// parseAddedVariables returns the variables a C source file registers one at a time, by passing a static ngx_str_t
+// holding a literal name to ngx_http_add_variable or ngx_stream_add_variable, as the referer, userid, secure_link,
+// gzip and slice modules do
+func parseAddedVariables(source string, module string) []variable {
+	source = comments.ReplaceAllString(source, "")
+	source = preprocessor.ReplaceAllString(source, "")
+
+	names := map[string]string{}
+	for _, match := range namedString.FindAllStringSubmatch(source, -1) {
+		names[match[1]] = match[2]
+	}
+	variables := []variable{}
+	for _, match := range addVariable.FindAllStringSubmatch(source, -1) {
+		name, ok := names[match[2]]
+		if !ok {
+			continue
+		}
+		variables = append(variables, variable{
+			Name:       name,
+			Module:     module,
+			Stream:     match[1] == "stream",
+			Prefix:     strings.Contains(match[3], "_VAR_PREFIX"),
+			Changeable: strings.Contains(match[3], "_VAR_CHANGEABLE"),
+		})
 	}
 	return variables
 }

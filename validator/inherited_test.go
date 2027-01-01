@@ -35,6 +35,8 @@ var inheritedCases = []inheritedCase{
 	{name: "directive outside the tables", config: "# app\nsubs_filter foo bar;\n", line: 2},
 	{name: "block outside the tables", config: "# app\nauth_pam_block {\n  x 1;\n}\n", line: 2},
 	{name: "auth_pam outside the tables", config: "# app\nauth_pam \"closed\";\n", line: 2},
+	{name: "geoip2_proxy outside the tables", config: "# app\ngeoip2_proxy 10.0.0.0/8;\n", line: 2},
+	{name: "geoip2_proxy_recursive outside the tables", config: "# app\ngeoip2_proxy_recursive on;\n", line: 2},
 	{name: "inherited directive in a server", config: "server {\n  deny all;\n  auth_basic \"closed\";\n  resolver 127.0.0.11;\n}\n"},
 	{name: "inherited directive in a location", config: "server {\n  location / { deny all; }\n}\n"},
 	{name: "upstream", config: "upstream app-5000 {\n  keepalive 16;\n  server 127.0.0.1:5000;\n}\n"},

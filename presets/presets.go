@@ -42,6 +42,11 @@ type DokkuApp struct {
 	// as an upstream block with a zone of the same name, but not as any other zone
 	ReservedAllowed []string
 
+	// VariablePrefix is the prefix every variable the config defines for the whole http block, with map, geo and the
+	// like, must start with. It must be unique to the app and not a prefix of another app's. Empty leaves those
+	// variables unchecked, though built-in variables are still refused.
+	VariablePrefix string
+
 	// Sockets are the names, addresses and ports the config shares with the other apps' configs
 	Sockets
 }
@@ -79,6 +84,7 @@ func (d DokkuApp) Policy() *policy.Policy {
 	turnOffNotPorted(p)
 	reserve(p, d.ReservedPrefixes, d.ReservedAllowed)
 	d.Sockets.apply(p)
+	shareVariables(p, d.VariablePrefix)
 	return p
 }
 
@@ -105,6 +111,11 @@ type DokkuOpenRestyInclude struct {
 	// ReservedAllowed are the upstream names dokku renders for this app. The config may refer to them, and declare each
 	// as an upstream block with a zone of the same name, but not as any other zone
 	ReservedAllowed []string
+
+	// VariablePrefix is the prefix every variable the config defines for the whole http block, with map, geo and the
+	// like, must start with. It must be unique to the app and not a prefix of another app's. Empty leaves those
+	// variables unchecked, though built-in variables are still refused.
+	VariablePrefix string
 
 	// Sockets are the names, addresses and ports the config shares with the other apps' configs
 	Sockets
@@ -140,6 +151,7 @@ func (d DokkuOpenRestyInclude) Policy() *policy.Policy {
 	turnOffNotPorted(p)
 	reserve(p, d.ReservedPrefixes, d.ReservedAllowed)
 	d.Sockets.apply(p)
+	shareVariables(p, d.VariablePrefix)
 	return p
 }
 
@@ -206,6 +218,16 @@ func reserve(p *policy.Policy, prefixes []string, allowed []string) {
 		options["allowed"] = anyList(allowed)
 	}
 	p.Rules["reserved-name"] = policy.RuleConfig{Action: policy.ActionRefuse, Options: options}
+}
+
+// shareVariables turns on the shared-variable-definition rule, which refuses built-in variables as targets, and sets
+// its prefix when there is one
+func shareVariables(p *policy.Policy, prefix string) {
+	config := policy.RuleConfig{Action: policy.ActionRefuse}
+	if prefix != "" {
+		config.Options = map[string]any{"prefix": prefix}
+	}
+	p.Rules["shared-variable-definition"] = config
 }
 
 // anyList copies a list of strings into the form policy options hold
