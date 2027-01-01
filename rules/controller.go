@@ -181,7 +181,10 @@ func versionRange(c *Context) string {
 		text += " to " + versions[len(versions)-1]
 	}
 	if p.Nginx.Distro != "" {
-		return text + " as nginx.distro " + p.Nginx.Distro + " packages it"
+		if _, ok := c.Tables().Distro(p.Nginx.Distro); ok {
+			return text + " as nginx.distro " + p.Nginx.Distro + " packages it"
+		}
+		return text + ", since the directive tables do not list nginx.distro " + p.Nginx.Distro
 	}
 	if len(p.Nginx.Modules) > 0 {
 		text += " with the modules " + strings.Join(p.Nginx.Modules, ", ")

@@ -25,7 +25,19 @@ func CountRegexParses() (*int, func()) {
 	return &count, func() { parseRegex = syntax.Parse }
 }
 
-// LocationVisits returns how many statements missing-internal indexed so far
-func LocationVisits() int {
-	return locationVisits
+// CountVisits makes the rules count each unit of work of a kind, such as "internal", and returns the count and a
+// restore func
+func CountVisits(what string) (*int, func()) {
+	count := 0
+	previous := countVisit
+	countVisit = func(kind string) {
+		if kind == what {
+			count++
+		}
+		previous(kind)
+	}
+	return &count, func() { countVisit = previous }
 }
+
+// RedosBudget is how many regex nodes regex-redos looks at per regex
+const RedosBudget = redosBudget

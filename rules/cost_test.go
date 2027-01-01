@@ -3,12 +3,17 @@ package rules_test
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/dokku/nginx-config-validator/paths"
 	"github.com/dokku/nginx-config-validator/policy"
+	"github.com/dokku/nginx-config-validator/presets"
 	"github.com/dokku/nginx-config-validator/rules"
+	"github.com/dokku/nginx-config-validator/validator"
 )
 
 func TestHeaderInjectionParsesEachRegexOnce(t *testing.T) {
@@ -96,23 +101,133 @@ func TestWholeConfigRulesStopWhenCancelled(t *testing.T) {
 }
 
 func TestMissingInternalIndexesEachServerOnce(t *testing.T) {
-	visits := []int{}
+	visits, restore := rules.CountVisits("missing-internal.index")
+	defer restore()
+	counts := []int{}
 	for _, n := range []int{100, 400} {
+		*visits = 0
 		var b strings.Builder
 		b.WriteString("server {\n")
 		for i := 0; i < n; i++ {
 			fmt.Fprintf(&b, "  error_page 40%d /e%d.html;\n  location = /e%d.html {\n    internal;\n  }\n", i%10, i, i)
 		}
 		b.WriteString("}\n")
-		before := rules.LocationVisits()
 		report, _ := checkConfig(t, isolated("missing-internal"), "http", b.String(), nil)
 		if len(report.Findings) != 0 {
 			t.Fatalf("internal locations should not be reported: %+v", report.Findings[0])
 		}
-		visits = append(visits, rules.LocationVisits()-before)
+		counts = append(counts, *visits)
 	}
-	if visits[1] > visits[0]*6 {
-		t.Errorf("indexing visited %d statements, then %d for four times the config", visits[0], visits[1])
+	if counts[1] > counts[0]*6 {
+		t.Errorf("indexing visited %d statements, then %d for four times the config", counts[0], counts[1])
+	}
+}
+
+func TestMissingInternalLooksAtEachPathOnce(t *testing.T) {
+	visits, restore := rules.CountVisits("missing-internal.location")
+	defer restore()
+	internal, restoreInternal := rules.CountVisits("internal")
+	defer restoreInternal()
+	n := 200
+	var b strings.Builder
+	b.WriteString("server {\n")
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "  error_page 40%d /e.html;\n  location = /e.html {\n    internal;\n  }\n", i%10)
+	}
+	b.WriteString("}\n")
+	checkConfig(t, isolated("missing-internal"), "http", b.String(), nil)
+	if *visits > n || *internal > n {
+		t.Errorf("%d error_pages of one path looked at %d locations and %d internal checks", n, *visits, *internal)
+	}
+}
+
+func TestProxyPassRulesCheckEachLocationOnce(t *testing.T) {
+	for _, id := range []string{"proxy-pass-variable-host", "proxy-pass-variable-scheme"} {
+		internal, restore := rules.CountVisits("internal")
+		n := 500
+		var b strings.Builder
+		b.WriteString("server {\n  location / {\n")
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "    add_header X-%d 1;\n", i)
+		}
+		for i := 0; i < 5; i++ {
+			b.WriteString("    proxy_pass $scheme://$host;\n")
+		}
+		b.WriteString("  }\n}\n")
+		report, _ := checkConfig(t, isolated(id), "http", b.String(), nil)
+		restore()
+		if *internal != 1 {
+			t.Errorf("%s: one location was checked for internal %d times", id, *internal)
+		}
+		if len(report.Findings) != 5 {
+			t.Errorf("%s: each proxy_pass should be reported, got %d", id, len(report.Findings))
+		}
+	}
+}
+
+func TestRegexRedosBoundsEachRegex(t *testing.T) {
+	nodes, restore := rules.CountVisits("regex-redos.node")
+	defer restore()
+	regexes, depth := 20, 250
+	pattern := "c"
+	for k := 0; k < depth; k++ {
+		pattern = fmt.Sprintf("(?:%s%c)*", pattern, rune(0x4e00+k))
+	}
+	var b strings.Builder
+	b.WriteString("server {\n")
+	for i := 0; i < regexes; i++ {
+		fmt.Fprintf(&b, "  location ~ ^/%d%s$ { }\n", i, pattern)
+	}
+	b.WriteString("}\n")
+	report, _ := checkConfig(t, isolated("regex-redos"), "http", b.String(), nil)
+	if limit := regexes * (rules.RedosBudget + 4*depth); *nodes > limit {
+		t.Errorf("%d regexes %d levels deep looked at %d nodes, over %d", regexes, depth, *nodes, limit)
+	}
+	if len(report.Findings) != regexes {
+		t.Errorf("a regex past the budget should be reported, got %d of %d", len(report.Findings), regexes)
+	}
+	runRule(t, "regex-redos", []ruleCase{
+		{name: "delimited within the budget", config: "location ~ ^(?:(?:(?:[a-z]+/)*[0-9]+-)*x;)*$ { }\n"},
+	})
+}
+
+func TestHeaderInjectionLooksAtEachRegexNodeOnce(t *testing.T) {
+	nodes, restore := rules.CountVisits("header-injection.node")
+	defer restore()
+	depth := 200
+	pattern := strings.Repeat("(", depth) + "[^/]" + strings.Repeat(")", depth)
+	report, _ := checkConfig(t, isolated("header-injection"), "http", fmt.Sprintf("location ~ ^/%s$ {\n  add_header X $%d;\n}\n", pattern, depth), nil)
+	if *nodes > 4*depth {
+		t.Errorf("a regex %d captures deep looked at %d nodes", depth, *nodes)
+	}
+	if len(report.Findings) != 1 {
+		t.Errorf("the innermost capture can hold a line feed and should be reported, got %d", len(report.Findings))
+	}
+}
+
+func TestChecksRunConcurrently(t *testing.T) {
+	dir := t.TempDir()
+	var b strings.Builder
+	b.WriteString("server {\n  error_page 404 /e.html;\n  location = /e.html { }\n  location / {\n    proxy_pass http://$host;\n  }\n}\n")
+	entry := filepath.Join(dir, "nginx.conf")
+	if err := os.WriteFile(entry, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := presets.Standard()
+	var wg sync.WaitGroup
+	errs := make([]error, 8)
+	for i := range errs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, errs[i] = validator.Check(context.Background(), validator.Input{FS: os.DirFS("/"), Entry: entry, Context: "http", ConfRoot: dir}, p)
+		}(i)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

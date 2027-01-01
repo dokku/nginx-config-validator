@@ -160,11 +160,34 @@ func passTargets(c *Context, n *Node) []Arg {
 	return targets
 }
 
-// inInternalLocation returns whether the nearest enclosing location of a node is internal, so clients cannot reach it
-// directly
-func inInternalLocation(n *Node) bool {
+// passDirectives are the directives whose target nginx connects to, as passTargets reads them
+var passDirectives = []string{"proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "grpc_pass", "memcached_pass",
+	"tunnel_pass", "memc_pass", "redis_pass", "redis2_pass"}
+
+// countVisit is called once per unit of work whose count the cost tests bound. It does nothing outside tests.
+var countVisit = func(what string) {}
+
+// internalLocation returns whether a location holds internal directly, so clients cannot reach it, working it out
+// once per location per check
+func internalLocation(c *Context, location *Node) bool {
+	cache, ok := c.Data["internal-locations"].(map[*Node]bool)
+	if !ok {
+		cache = map[*Node]bool{}
+		c.Data["internal-locations"] = cache
+	}
+	if internal, ok := cache[location]; ok {
+		return internal
+	}
+	countVisit("internal")
+	internal := len(directNamed(DirectChildren(location.Children), "internal")) > 0
+	cache[location] = internal
+	return internal
+}
+
+// inInternalLocation returns whether the nearest enclosing location of a node is internal
+func inInternalLocation(c *Context, n *Node) bool {
 	location := n.Enclosing("location")
-	return location != nil && len(directNamed(DirectChildren(location.Children), "internal")) > 0
+	return location != nil && internalLocation(c, location)
 }
 
 var proxyPassVariableHost = rule{
@@ -174,12 +197,14 @@ var proxyPassVariableHost = rule{
 		DefaultAction: policy.ActionWarn,
 		Summary:       "A variable in the host part of a *_pass target, which lets the variable's value choose where nginx connects",
 		CWE:           "CWE-918",
+		Subscribes:    passDirectives,
 	},
 	statement: func(c *Context, n *Node) {
-		if inInternalLocation(n) {
+		targets := passTargets(c, n)
+		if len(targets) == 0 || inInternalLocation(c, n) {
 			return
 		}
-		for _, arg := range passTargets(c, n) {
+		for _, arg := range targets {
 			if name := parseUpstream(arg.Value).hostVariable(); name != "" {
 				c.Report(n, "%s %s takes its host from the $%s variable, so the variable's value chooses where nginx connects; %s", n.Name(), arg.Value, name, allowIt("proxy-pass-variable-host"))
 			}
@@ -194,12 +219,14 @@ var proxyPassVariableScheme = rule{
 		DefaultAction: policy.ActionWarn,
 		Summary:       "A variable in the scheme of a *_pass target, which lets the variable's value choose the protocol nginx speaks",
 		CWE:           "CWE-918",
+		Subscribes:    passDirectives,
 	},
 	statement: func(c *Context, n *Node) {
-		if inInternalLocation(n) {
+		targets := passTargets(c, n)
+		if len(targets) == 0 || inInternalLocation(c, n) {
 			return
 		}
-		for _, arg := range passTargets(c, n) {
+		for _, arg := range targets {
 			target := parseUpstream(arg.Value)
 			if target.hasScheme && strings.Contains(target.scheme, "$") {
 				c.Report(n, "%s %s takes its scheme from a variable, so the variable's value chooses the protocol nginx speaks; %s", n.Name(), arg.Value, allowIt("proxy-pass-variable-scheme"))
@@ -241,7 +268,7 @@ var headerInjection = rule{
 		DefaultAction: policy.ActionWarn,
 		Summary:       "Header values, redirect targets, rewrite replacements and upstream targets built from the decoded request uri, or from regex captures of it that can hold a line feed",
 		CWE:           "CWE-113",
-		Subscribes:    []string{"add_header", "proxy_set_header", "return", "rewrite", "proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "grpc_pass", "memcached_pass"},
+		Subscribes:    append([]string{"add_header", "proxy_set_header", "return", "rewrite"}, passDirectives...),
 	},
 	statement: func(c *Context, n *Node) {
 		for _, arg := range headerValues(c, n) {
@@ -324,14 +351,7 @@ func captureScopeOf(c *Context, block *Node) *captureScope {
 			scope.unparsed = true
 			continue
 		}
-		walkSyntax(parsed, func(node *syntax.Regexp) {
-			if node.Op == syntax.OpCapture && matchesRune(node.Sub[0], '\n') {
-				scope.lineFeed[strconv.Itoa(node.Cap)] = true
-				if node.Name != "" {
-					scope.lineFeed[node.Name] = true
-				}
-			}
-		})
+		lineFeedCaptures(parsed, scope.lineFeed)
 	}
 	scopes[block] = scope
 	return scope
@@ -396,6 +416,29 @@ func captureCanHoldLineFeed(c *Context, n *Node, name string) bool {
 	return false
 }
 
+// lineFeedCaptures records the captures of a parsed regex that can match a string holding a line feed, by number and
+// by name, and returns whether the node can. It looks at each node once.
+func lineFeedCaptures(node *syntax.Regexp, lineFeed map[string]bool) bool {
+	countVisit("header-injection.node")
+	switch node.Op {
+	case syntax.OpAnyChar, syntax.OpAnyCharNotNL, syntax.OpLiteral, syntax.OpCharClass:
+		return matchesRune(node, '\n')
+	}
+	can := false
+	for _, sub := range node.Sub {
+		if lineFeedCaptures(sub, lineFeed) {
+			can = true
+		}
+	}
+	if can && node.Op == syntax.OpCapture {
+		lineFeed[strconv.Itoa(node.Cap)] = true
+		if node.Name != "" {
+			lineFeed[node.Name] = true
+		}
+	}
+	return can
+}
+
 // matchesRune returns whether a parsed regex can match a string that holds a rune
 func matchesRune(node *syntax.Regexp, r rune) bool {
 	switch node.Op {
@@ -424,14 +467,6 @@ func matchesRune(node *syntax.Regexp, r rune) bool {
 		}
 	}
 	return false
-}
-
-// walkSyntax calls a function on a parsed regex and every node below it
-func walkSyntax(node *syntax.Regexp, visit func(*syntax.Regexp)) {
-	visit(node)
-	for _, sub := range node.Sub {
-		walkSyntax(sub, visit)
-	}
 }
 
 var hostSpoofing = rule{
@@ -757,11 +792,14 @@ var regexRedos = rule{
 	},
 	statement: func(c *Context, n *Node) {
 		for _, regex := range regexArgs(c, n) {
+			if c.Stopped() {
+				return
+			}
 			parsed, err := syntax.Parse(regex.pattern, syntax.Perl)
 			if err != nil {
 				continue
 			}
-			if nestedRepeat(parsed, false) {
+			if nestedRepeat(parsed, false, &redosWalk{left: redosBudget}) {
 				c.Report(n, "%s regex %s repeats a group that holds another repeat, which can take exponential time on some requests; %s", n.Name(), quoteValue(regex.pattern), allowIt("regex-redos"))
 			}
 		}
@@ -785,21 +823,37 @@ func variableRepeat(node *syntax.Regexp) bool {
 	return repeats(node) && !(node.Op == syntax.OpRepeat && node.Min == node.Max)
 }
 
+// redosBudget is how many regex nodes regex-redos looks at per regex to tell whether a repeat is delimited. Past it,
+// a repeat counts as not delimited, so the regex is judged as if each pass of the repeat could be split more than one
+// way.
+const redosBudget = 4096
+
+// redosWalk is the budget left for one regex
+type redosWalk struct {
+	left int
+}
+
+// spend takes one node from the budget, and returns false when there is none left
+func (w *redosWalk) spend() bool {
+	countVisit("regex-redos.node")
+	if w.left <= 0 {
+		return false
+	}
+	w.left--
+	return true
+}
+
 // nestedRepeat returns whether a regex holds a varying repeat inside another repeat, unless each pass of the outer
 // repeat ends in a literal the inner repeats cannot match, as in (\w+/)*, which splits a text only one way
-func nestedRepeat(node *syntax.Regexp, inside bool) bool {
+func nestedRepeat(node *syntax.Regexp, inside bool, w *redosWalk) bool {
 	if inside && variableRepeat(node) {
 		return true
 	}
 	if repeats(node) {
-		if delimited(node.Sub[0]) {
-			inside = false
-		} else {
-			inside = true
-		}
+		inside = !w.delimited(node.Sub[0])
 	}
 	for _, sub := range node.Sub {
-		if nestedRepeat(sub, inside) {
+		if nestedRepeat(sub, inside, w) {
 			return true
 		}
 	}
@@ -807,7 +861,7 @@ func nestedRepeat(node *syntax.Regexp, inside bool) bool {
 }
 
 // delimited returns whether a repeated body ends in a literal whose first rune no repeat before it can match
-func delimited(body *syntax.Regexp) bool {
+func (w *redosWalk) delimited(body *syntax.Regexp) bool {
 	for body.Op == syntax.OpCapture {
 		body = body.Sub[0]
 	}
@@ -818,16 +872,46 @@ func delimited(body *syntax.Regexp) bool {
 	if last.Op != syntax.OpLiteral || len(last.Rune) == 0 {
 		return false
 	}
-	r := last.Rune[0]
-	clear := true
 	for _, sub := range body.Sub[:len(body.Sub)-1] {
-		walkSyntax(sub, func(node *syntax.Regexp) {
-			if repeats(node) && matchesRune(node.Sub[0], r) {
-				clear = false
-			}
-		})
+		if !w.clear(sub, last.Rune[0]) {
+			return false
+		}
 	}
-	return clear
+	return true
+}
+
+// clear returns whether no repeat in a regex node can match a rune. It returns false when the budget runs out.
+func (w *redosWalk) clear(node *syntax.Regexp, r rune) bool {
+	if !w.spend() {
+		return false
+	}
+	if repeats(node) && w.matches(node.Sub[0], r) {
+		return false
+	}
+	for _, sub := range node.Sub {
+		if !w.clear(sub, r) {
+			return false
+		}
+	}
+	return true
+}
+
+// matches returns whether a regex node can match a string that holds a rune, as matchesRune does. It returns true
+// when the budget runs out.
+func (w *redosWalk) matches(node *syntax.Regexp, r rune) bool {
+	if !w.spend() {
+		return true
+	}
+	switch node.Op {
+	case syntax.OpAnyChar, syntax.OpAnyCharNotNL, syntax.OpLiteral, syntax.OpCharClass:
+		return matchesRune(node, r)
+	}
+	for _, sub := range node.Sub {
+		if w.matches(sub, r) {
+			return true
+		}
+	}
+	return false
 }
 
 var missingInternal = wholeRule{
@@ -842,7 +926,7 @@ var missingInternal = wholeRule{
 		if c.Stopped() {
 			return
 		}
-		reported := map[*Node]bool{}
+		handled := map[*Node]map[string]bool{}
 		c.Config.Walk(func(n *Node) {
 			if n.Name() != "error_page" || !Checked(n) || c.Stopped() {
 				return
@@ -857,23 +941,27 @@ var missingInternal = wholeRule{
 			}
 			path, _, _ := strings.Cut(target.Value, "?")
 			server := n.Enclosing("server")
+			if handled[server] == nil {
+				handled[server] = map[string]bool{}
+			}
+			if handled[server][path] {
+				return
+			}
+			handled[server][path] = true
 			for _, location := range locationsFor(c, server)[path] {
 				if c.Stopped() {
 					return
 				}
-				if reported[location] || len(directNamed(DirectChildren(location.Children), "internal")) > 0 {
+				countVisit("missing-internal.location")
+				if internalLocation(c, location) {
 					continue
 				}
-				reported[location] = true
 				c.Report(location, "location %s serves the error_page target %s from %s:%d but is not internal, so clients can request it directly; add internal or %s",
 					strings.Join(location.Args(), " "), path, n.File, n.Line, allowIt("missing-internal"))
 			}
 		})
 	},
 }
-
-// locationVisits counts the statements locationsFor indexes; tests read it
-var locationVisits int
 
 // locationsFor returns the prefix and exact locations of a server, or of the top level outside servers for nil, by
 // path, indexing each once per check
@@ -890,7 +978,7 @@ func locationsFor(c *Context, server *Node) map[string][]*Node {
 	var walk func(nodes []*Node)
 	walk = func(nodes []*Node) {
 		for _, n := range nodes {
-			locationVisits++
+			countVisit("missing-internal.index")
 			if n.Name() == "location" && Checked(n) {
 				args := n.Args()
 				switch {

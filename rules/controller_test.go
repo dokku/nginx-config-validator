@@ -82,7 +82,7 @@ func TestUnknownDirective(t *testing.T) {
 		{name: "refuse", config: "foo_bar 1;\n", setup: setAction("unknown-directive", refuse), want: []want{{refuse, 1}}},
 		{name: "newer than the distro's nginx", config: "server {\n  http2 on;\n}\n", setup: func(p *policy.Policy) { p.Nginx.Distro = "ubuntu-22.04" }, want: []want{{warn, 2}}, message: "nginx.distro ubuntu-22.04"},
 		{name: "in the distro's nginx", config: "server {\n  http2 on;\n}\n", setup: func(p *policy.Policy) { p.Nginx.Distro = "ubuntu-26.04" }},
-		{name: "module the distro lacks", config: "server {\n  location / {\n    content_by_lua_block { ngx.say(1) }\n  }\n}\n", setup: func(p *policy.Policy) { p.Nginx.Distro = "ubuntu-22.04" }, want: []want{{warn, 3}}},
+		{name: "module the distro lacks", config: "server {\n  location / {\n    content_by_lua_block { ngx.say(1) }\n  }\n}\n", setup: func(p *policy.Policy) { p.Nginx.Distro = "ubuntu-22.04" }},
 		{name: "module the distro packages", config: "server {\n  location / {\n    content_by_lua_block { ngx.say(1) }\n  }\n}\n", setup: func(p *policy.Policy) { p.Nginx.Distro = "ubuntu-24.04" }},
 	})
 }
@@ -100,4 +100,18 @@ func TestModuleNotAllowed(t *testing.T) {
 		{name: "nothing denied", config: "perl_set $x 'sub { 1 }';\n"},
 		{name: "denied directive", config: "server {\n  autoindex on;\n}\n", setup: func(p *policy.Policy) { p.Deny.Directives = []string{"autoindex"} }, want: []want{{refuse, 2}}, message: "deny.directives"},
 	})
+}
+
+func TestModuleTheDistroLacksIsReportedOnce(t *testing.T) {
+	p := isolated("unknown-directive")
+	p.Rules["module-unavailable"] = policy.RuleConfig{Action: policy.ActionWarn}
+	p.Nginx.Distro = "ubuntu-22.04"
+	report, _ := checkConfig(t, p, "http", "server {\n  location / {\n    content_by_lua_block { ngx.say(1) }\n  }\n}\n", nil)
+	got := []string{}
+	for _, f := range report.Findings {
+		got = append(got, f.RuleID)
+	}
+	if len(got) != 1 || got[0] != "module-unavailable" {
+		t.Errorf("a module the distro lacks should be reported once, by module-unavailable, got %v", got)
+	}
 }

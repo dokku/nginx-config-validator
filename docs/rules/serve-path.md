@@ -17,6 +17,7 @@ nginx drops a trailing `/` from `root` and appends the uri to it as text, and an
 | Option | Values | Default | Meaning |
 |---|---|---|---|
 | `mode` | paths, deny | `paths` | `paths` contains values in `paths.serve`; `deny` allows only `off`, also for `*_store`, whose `on` saves responses under the root |
+| `runtime-files` | serve, log | `serve` | `log` judges the `pid` and `lock_file` files nginx writes at startup like log files in `paths` mode: strictly inside `paths.log`, instead of in `paths.serve` |
 
 ## Examples
 

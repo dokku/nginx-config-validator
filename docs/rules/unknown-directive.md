@@ -1,6 +1,6 @@
 # unknown-directive
 
-Reports a directive that is in no directive table for the policy's nginx versions and modules: no definition exists in any release between `nginx.min` and `nginx.max`, or it comes from a third-party module that `nginx.modules`, when set, does not list. With `nginx.distro`, the releases are the distro's nginx package and the third-party modules are those its packages provide. nginx's own modules are judged by version only; `module-unavailable` reports the ones a distro does not package. Entries of value blocks are not directives, and the contents of an unknown block are not reported again. The `strict` preset refuses, and the dokku presets turn it off.
+Reports a directive that is in no directive table for the policy's nginx versions and modules: no definition exists in any release between `nginx.min` and `nginx.max`, or it comes from a third-party module that `nginx.modules`, when set, does not list. With `nginx.distro`, the releases are the distro's nginx package, and modules are not filtered: `module-unavailable` reports a directive from a module the distro does not package, nginx's own or third-party. Entries of value blocks are not directives, and the contents of an unknown block are not reported again. The `strict` preset refuses, and the dokku presets turn it off.
 
 | Risk | Default action |
 |---|---|

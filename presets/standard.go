@@ -87,7 +87,7 @@ func Standard() *policy.Policy {
 			"include-path":                refuse(nil),
 			"include-not-allowed":         {Action: policy.ActionOff},
 			"autoindex-not-allowed":       {Action: policy.ActionOff},
-			"serve-path":                  refuse(map[string]any{"mode": "paths"}),
+			"serve-path":                  refuse(map[string]any{"mode": "paths", "runtime-files": "log"}),
 			"read-path":                   refuse(map[string]any{"mode": "paths"}),
 			"log-path":                    refuse(map[string]any{"captures": "allow"}),
 			"cache-path":                  refuse(map[string]any{"mode": "paths"}),

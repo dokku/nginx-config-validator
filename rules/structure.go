@@ -99,17 +99,6 @@ func policyVersions(p *policy.Policy, tables *data.Tables) []string {
 	return versions
 }
 
-// thirdPartyModules returns the third-party modules a policy makes available: nginx.modules, or the modules of
-// nginx.distro's packages. It returns nil when neither is set, which leaves every module available.
-func thirdPartyModules(p *policy.Policy, tables *data.Tables) []string {
-	if p.Nginx.Distro != "" {
-		if d, ok := tables.Distro(p.Nginx.Distro); ok {
-			return append([]string{}, d.Modules...)
-		}
-	}
-	return p.Nginx.Modules
-}
-
 // thirdParty returns whether a definition comes from a module outside nginx's own source, whose tables are read from
 // one commit rather than per nginx release
 func thirdParty(d directives.Definition) bool {
@@ -117,16 +106,16 @@ func thirdParty(d directives.Definition) bool {
 }
 
 // Definitions returns the definitions of a directive that exist for the policy: those in some nginx release the
-// policy covers, and, when nginx.modules or nginx.distro names the modules, only those third-party definitions whose
-// module is among them. nginx's own modules are judged by version alone, since module-unavailable reports the ones a
-// distro does not package.
+// policy covers, and, when nginx.modules names the modules, only those third-party definitions whose module is among
+// them. Modules are not filtered by nginx.distro, since module-unavailable reports every module a distro does not
+// package, nginx's own and third-party alike.
 func Definitions(c *Context, name string) []directives.Definition {
 	versions, ok := c.Data["policy-versions"].([]string)
 	if !ok {
 		versions = policyVersions(c.Policy, c.Tables())
 		c.Data["policy-versions"] = versions
 	}
-	modules := thirdPartyModules(c.Policy, c.Tables())
+	modules := c.Policy.Nginx.Modules
 	found := []directives.Definition{}
 	for _, d := range directives.Lookup(name) {
 		if thirdParty(d) && modules != nil && !listsModule(modules, d.Module) {

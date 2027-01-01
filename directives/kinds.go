@@ -91,6 +91,7 @@ var Kinds = []Kind{
 // Categories are the hand-written tags rules subscribe to
 var Categories = []string{
 	"serve-path", "log-path", "cache-path", "read-file", "upstream", "scripting", "startup-code", "include", "store-toggle",
+	"runtime-file",
 }
 
 // KindEntry is a directive's entry in data/argkinds.yaml

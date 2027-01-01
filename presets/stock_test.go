@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/dokku/nginx-config-validator/policy"
 	"github.com/dokku/nginx-config-validator/presets"
 	"github.com/dokku/nginx-config-validator/validator"
 )
@@ -25,5 +26,50 @@ func TestStandardAndStrictAllowStockConfigs(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestRuntimeFilesInThePresets(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	serve, logs := filepath.Join(dir, "serve"), filepath.Join(dir, "logs")
+	for _, d := range []string{serve, logs} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := presets.DokkuApp{ServeDirs: []string{serve}, LogDir: logs}.Policy()
+	include := presets.DokkuOpenRestyInclude{}.Policy()
+	for _, tc := range []struct {
+		name    string
+		preset  *policy.Policy
+		context string
+		config  string
+		allowed bool
+	}{
+		{"dokku-app pid with a variable in the log dir", app, "http", "pid " + logs + "/$host;\n", false},
+		{"dokku-app pid in the log dir", app, "http", "pid " + logs + "/nginx.pid;\n", false},
+		{"dokku-app pid in a serve dir", app, "http", "pid " + serve + "/nginx.pid;\n", true},
+		{"dokku-openresty-include pid", include, "server", "pid /var/log/nginx/nginx.pid;\n", false},
+		{"standard pid in /run", presets.Standard(), "main", "pid /run/nginx.pid;\n", true},
+		{"standard lock_file in /var/run", presets.Standard(), "main", "lock_file /var/run/nginx.lock;\n", true},
+		{"standard pid outside the log dirs", presets.Standard(), "main", "pid /usr/share/nginx/nginx.pid;\n", false},
+		{"standard pid with a variable", presets.Standard(), "main", "pid /run/$hostname.pid;\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := filepath.Join(t.TempDir(), "nginx.conf")
+			if err := os.WriteFile(entry, []byte(tc.config), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			report, err := validator.Check(context.Background(), validator.Input{FS: os.DirFS("/"), Entry: entry, Context: tc.context, ConfRoot: filepath.Dir(entry)}, tc.preset)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.Allowed != tc.allowed {
+				t.Errorf("allowed = %t, want %t: %+v", report.Allowed, tc.allowed, report.Findings)
+			}
+		})
 	}
 }

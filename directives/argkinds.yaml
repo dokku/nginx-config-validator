@@ -243,10 +243,10 @@ load_module:
   args: [file-path]
   category: [startup-code]
   source: src/core/nginx.c:ngx_load_module
-# a runtime file nginx writes at startup, judged with the log files
+# a runtime file nginx writes at startup, which serve-path's runtime-files option can judge with the log files
 lock_file:
-  args: [log-path]
-  category: [log-path]
+  args: [file-path]
+  category: [runtime-file]
   source: src/core/nginx.c:ngx_conf_set_str_slot
 modern_browser:
   args: [literal, literal]
@@ -276,10 +276,10 @@ perl_set:
   args: [literal, opaque]
   category: [scripting, startup-code]
   source: src/http/modules/perl/ngx_http_perl_module.c:ngx_http_perl_set
-# a runtime file nginx writes at startup, judged with the log files
+# a runtime file nginx writes at startup, which serve-path's runtime-files option can judge with the log files
 pid:
-  args: [log-path]
-  category: [log-path]
+  args: [file-path]
+  category: [runtime-file]
   source: src/core/nginx.c:ngx_conf_set_str_slot
 post_action:
   pick: named-or

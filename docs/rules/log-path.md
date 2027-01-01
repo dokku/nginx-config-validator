@@ -1,6 +1,6 @@
 # log-path
 
-Checks `access_log` and `error_log` files, and the `pid` and `lock_file` files nginx writes at startup. A file must lie strictly inside `paths.log`, not be the directory itself. `off`, `stderr`, `syslog:`, `memory:`, `/dev/null`, `/dev/stdout` and `/dev/stderr` are always allowed.
+Checks `access_log` and `error_log` files. A file must lie strictly inside `paths.log`, not be the directory itself. `off`, `stderr`, `syslog:`, `memory:`, `/dev/null`, `/dev/stdout` and `/dev/stderr` are always allowed.
 
 Variables are allowed whatever `allow.variable_paths` says, but the literal directory before the first variable must be inside `paths.log`, and every variable must be safe: see [variables in paths](../variables.md).
 
