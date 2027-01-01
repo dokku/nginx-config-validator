@@ -18,7 +18,7 @@ nginx-config-validator lsp --policy policy.yml [--context BLOCK] [--conf-root DI
 - The editor sends the whole text on each change. A change to part of the text cannot be applied: the server logs it, and checks the file as saved on disk until the editor sends the whole text again.
 - Files are checked one at a time, in the background. When a file changes while its check runs, that check is stopped and only the latest text is checked. Only a file's own check puts its version on the diagnostics published for it.
 - A notification that cannot be read is logged to the editor and dropped.
-- The server exits with code 0 on `exit` after `shutdown`, and with code 1 on `exit` without `shutdown`. A check still running is cancelled, and the server waits for it at most one second, so a check stuck in a read, such as of a FIFO, does not keep it from exiting.
+- The server exits with code 0 on `exit` after `shutdown`, and with code 1 on `exit` without `shutdown`. A check still running is cancelled, and the server waits for it at most one second, so a check stuck in a slow or hung filesystem read does not keep it from exiting.
 
 For example, in Neovim:
 

@@ -425,7 +425,7 @@ func TestShutdownAndExit(t *testing.T) {
 	}
 }
 
-// blockingFS is a filesystem whose reads under a prefix block until release is closed, as opening a FIFO does
+// blockingFS is a filesystem whose reads under a prefix block until release is closed, as a hung filesystem read does
 type blockingFS struct {
 	fs.ReadLinkFS
 	prefix  string
