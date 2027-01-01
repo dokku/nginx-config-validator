@@ -30,6 +30,12 @@ type client struct {
 // startServer starts a server with a policy read from text, and returns the editor end of its connection
 func startServer(t *testing.T, policyText string, options Options) *client {
 	t.Helper()
+	return startServerOn(t, policyText, options, os.DirFS("/").(fs.ReadLinkFS))
+}
+
+// startServerOn starts a server like startServer, reading files that are not open from base
+func startServerOn(t *testing.T, policyText string, options Options, base fs.ReadLinkFS) *client {
+	t.Helper()
 	p, err := validator.LoadPolicy(strings.NewReader(policyText))
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +50,7 @@ func startServer(t *testing.T, policyText string, options Options) *client {
 		held:        map[uri.URI][]*protocol.PublishDiagnosticsParams{},
 	}
 	go func() {
-		c.done <- Serve(ctx, serverEnd, NewOverlay(os.DirFS("/").(fs.ReadLinkFS)), options)
+		c.done <- Serve(ctx, serverEnd, NewOverlay(base), options)
 	}()
 
 	c.conn = jsonrpc2.NewConn(jsonrpc2.NewStream(clientEnd))
@@ -416,6 +422,80 @@ func TestShutdownAndExit(t *testing.T) {
 				t.Fatal("Serve did not return after exit while the stream stayed open")
 			}
 		})
+	}
+}
+
+// blockingFS is a filesystem whose reads under a prefix block until release is closed, as a hung filesystem read does
+type blockingFS struct {
+	fs.ReadLinkFS
+	prefix  string
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+// wait blocks a read of a name under the prefix until release is closed
+func (b *blockingFS) wait(name string) {
+	if strings.HasPrefix(name, b.prefix) {
+		b.once.Do(func() { close(b.entered) })
+		<-b.release
+	}
+}
+
+// Open opens a file, blocking under the prefix
+func (b *blockingFS) Open(name string) (fs.File, error) {
+	b.wait(name)
+	return b.ReadLinkFS.Open(name)
+}
+
+// ReadLink reads a symlink, blocking under the prefix
+func (b *blockingFS) ReadLink(name string) (string, error) {
+	b.wait(name)
+	return b.ReadLinkFS.ReadLink(name)
+}
+
+// Lstat describes a file without following a symlink, blocking under the prefix
+func (b *blockingFS) Lstat(name string) (fs.FileInfo, error) {
+	b.wait(name)
+	return b.ReadLinkFS.Lstat(name)
+}
+
+func TestExitWhileACheckIsStuck(t *testing.T) {
+	dir := tempDir(t)
+	blocked := filepath.Join(dir, "blocked")
+	writeFile(t, filepath.Join(blocked, "a.conf"), "add_header X-A 1;\n")
+	base := &blockingFS{
+		ReadLinkFS: os.DirFS("/").(fs.ReadLinkFS),
+		prefix:     strings.TrimPrefix(blocked, "/"),
+		entered:    make(chan struct{}),
+		release:    make(chan struct{}),
+	}
+	t.Cleanup(func() { close(base.release) })
+	c := startServerOn(t, "version: 1\npaths:\n  include: ["+blocked+"]\n", Options{Context: "server"}, base)
+
+	file := filepath.Join(dir, "main.conf")
+	c.open(t, file, 1, "include "+blocked+"/*.conf;\n")
+	select {
+	case <-base.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the check did not read the blocked directory")
+	}
+
+	ctx := context.Background()
+	if _, err := c.conn.Call(ctx, protocol.MethodShutdown, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.conn.Notify(ctx, protocol.MethodExit, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-c.done:
+		if err != nil {
+			t.Errorf("Serve returned %v, want nil", err)
+		}
+		c.done <- err
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return while a check was stuck in a read")
 	}
 }
 

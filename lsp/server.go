@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode/utf16"
 
 	nginxconfig "github.com/dokku/nginx-config-parser"
@@ -79,11 +80,20 @@ type Server struct {
 	stopped   bool
 	shutdown  bool
 	exited    bool
+
+	beforeCheck, afterCheck func(doc uri.URI, version int32)
+	beforeNotify            func(target uri.URI, checked uri.URI)
 }
+
+// workerStopTimeout is how long Serve waits for a running check after the connection ends. A check can be stuck in a
+// slow or hung filesystem read that cancelling does not stop, so Serve returns without it rather than keep the process
+// from exiting.
+var workerStopTimeout = time.Second
 
 // Serve runs a server over a stream, usually stdin and stdout, until the client sends exit, the stream ends or ctx
 // is done. overlay serves the open files and reads everything else, including includes, from its base filesystem. It
-// returns ErrExitWithoutShutdown when the client sent exit without shutdown.
+// returns ErrExitWithoutShutdown when the client sent exit without shutdown. A check still running then is cancelled,
+// and Serve waits for it at most workerStopTimeout.
 func Serve(ctx context.Context, stream io.ReadWriteCloser, overlay *Overlay, options Options) error {
 	s := &Server{
 		options:   options,
@@ -96,6 +106,10 @@ func Serve(ctx context.Context, stream io.ReadWriteCloser, overlay *Overlay, opt
 		findings:  map[uri.URI]map[uri.URI][]protocol.Diagnostic{},
 		queued:    map[uri.URI]bool{},
 		wake:      make(chan struct{}, 1),
+
+		beforeCheck:  beforeCheck,
+		afterCheck:   afterCheck,
+		beforeNotify: beforeNotify,
 	}
 	s.conn = jsonrpc2.NewConn(jsonrpc2.NewStream(stream))
 	workerDone := make(chan struct{})
@@ -110,7 +124,10 @@ func Serve(ctx context.Context, stream io.ReadWriteCloser, overlay *Overlay, opt
 		_ = s.conn.Close()
 	}
 	s.stop()
-	<-workerDone
+	select {
+	case <-workerDone:
+	case <-time.After(workerStopTimeout):
+	}
 
 	s.mu.Lock()
 	exited, shutdown := s.exited, s.shutdown
@@ -405,7 +422,8 @@ func (s *Server) stop() {
 }
 
 // beforeCheck and afterCheck are called by the worker around each check, and beforeNotify before each publish while
-// publishes are serialised, for tests
+// publishes are serialised, for tests. Serve copies them when it starts, so a worker that outlives its Serve only
+// calls the hooks of its own test.
 var (
 	beforeCheck, afterCheck func(doc uri.URI, version int32)
 	beforeNotify            func(target uri.URI, checked uri.URI)
@@ -450,12 +468,12 @@ func (s *Server) work(ctx context.Context) {
 		s.running, s.cancel = doc, cancel
 		s.mu.Unlock()
 
-		if beforeCheck != nil {
-			beforeCheck(doc, version)
+		if s.beforeCheck != nil {
+			s.beforeCheck(doc, version)
 		}
 		s.checkSafely(checkCtx, doc, version, transient, gens)
-		if afterCheck != nil {
-			afterCheck(doc, version)
+		if s.afterCheck != nil {
+			s.afterCheck(doc, version)
 		}
 
 		cancel()
@@ -608,8 +626,8 @@ func (s *Server) republish(ctx context.Context, targets []uri.URI, lengths *line
 		}
 		diagnostics = append(diagnostics, limits...)
 		params.Diagnostics = diagnostics
-		if beforeNotify != nil {
-			beforeNotify(target, checked)
+		if s.beforeNotify != nil {
+			s.beforeNotify(target, checked)
 		}
 		if err := s.conn.Notify(ctx, protocol.MethodTextDocumentPublishDiagnostics, params); err != nil && first == nil {
 			first = err
