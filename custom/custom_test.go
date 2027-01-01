@@ -259,7 +259,7 @@ func TestBlockPathIsCharged(t *testing.T) {
 	custom.CheckCostBudget = 1000
 	t.Cleanup(func() { custom.CheckCostBudget = saved })
 
-	config := strings.Repeat("location / {\n", 100) + strings.Repeat("}\n", 100)
+	config := strings.Repeat("location / {\n", 60) + strings.Repeat("}\n", 60)
 	_, err := checkConfig(t, config, []policy.CustomRule{rule(policy.ActionWarn, `size(block_path) == 0`)}, "")
 	if err == nil || !strings.Contains(err.Error(), "cost budget") {
 		t.Fatalf("Check error = %v, want the cost budget from building deep block paths", err)
