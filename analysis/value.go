@@ -153,8 +153,9 @@ func Join(parts []Part) string {
 	return b.String()
 }
 
-// StartsAbsolute returns whether a uri value starts with a literal / or with a variable that always starts with /
-func (a *Analysis) StartsAbsolute(parts []Part) bool {
+// KeepsURIStart returns whether a uri value starts with a literal / or with a uri variable, which passes the current
+// uri on with the start it already has, rather than making a new uri that does not start with /
+func (a *Analysis) KeepsURIStart(parts []Part) bool {
 	if len(parts) == 0 {
 		return false
 	}
@@ -287,7 +288,9 @@ type Anchor struct {
 }
 
 // Anchor returns the directory a path value is contained by: the whole value when it has no variables, the literal
-// text before a variable that starts with /, or the complete literal segments before any other variable
+// text before a uri variable when the uri starts with / or the text ends in /, or the complete literal segments before
+// any other variable. Where the uri need not start with /, it can extend the last segment, as in /srv/app$uri naming
+// /srv/app-other.
 func (a *Analysis) Anchor(parts []Part) Anchor {
 	if len(parts) == 0 {
 		return Anchor{Problem: "the value is empty"}
@@ -306,7 +309,7 @@ func (a *Analysis) Anchor(parts []Part) Anchor {
 
 	next := a.Variable(parts[1].Var)
 	switch {
-	case next.Class == ClassURI && !next.Empty:
+	case next.Class == ClassURI && !next.Empty && (a.slashURI || strings.HasSuffix(prefix, "/")):
 		return Anchor{Dir: prefix}
 	case next.Class == ClassURI && strings.HasSuffix(prefix, "/") && (len(parts) == 2 || !parts[2].IsVar() && strings.HasPrefix(parts[2].Text, "/")):
 		return Anchor{Dir: prefix}

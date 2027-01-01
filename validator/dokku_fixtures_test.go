@@ -209,7 +209,7 @@ func TestDokkuAppAllowed(t *testing.T) {
 		// dokku does not check auth_basic_user_file; the validator checks that the caller can read it, so the case uses
 		// a readable file instead of /etc/shadow, which root can read but CI cannot
 		{name: "auth basic file", config: "server { auth_basic_user_file {outside}/server.crt; }", allow: true},
-		{name: "root in serve dir", config: "server { root {serve}; }", allow: true},
+		{name: "root in serve dir", config: "server { location / { root {serve}; } }", allow: true},
 		{name: "alias in mount dir", config: "server { location /static/ { alias {mount}/; autoindex on; } }", allow: true},
 		{name: "root with host variable", config: "server { root {mount}/$host; }", allow: true},
 		{name: "alias with uri capture", config: "server { location ~ ^/s/([a-z0-9_-]+)$ { alias {mount}/$1; } }", allow: true},
@@ -405,7 +405,7 @@ func TestDokkuAppServePathSymlink(t *testing.T) {
 func TestDokkuAppVariablePathsNeedTheSetting(t *testing.T) {
 	e := newDokkuEnv(t)
 	e.run(t, e.app(false, false), "http", []fixture{
-		{name: "static root", config: "server { root {serve}; }", allow: true},
+		{name: "static root", config: "server { location / { root {serve}; } }", allow: true},
 		{name: "static error page", config: "server { error_page 404 /404.html; location = /404.html { root {serve}; internal; } }", allow: true},
 		{name: "static try files", config: "server { try_files /index.html =404; }", allow: true},
 		{name: "static alias", config: "server { location /static/ { alias {mount}/static/; } }", allow: true},
@@ -551,10 +551,10 @@ func TestReviewRegressions(t *testing.T) {
 		{name: "header with dots", config: "server { add_header X-Path /a/../b; }", allow: true},
 		{name: "redirect to a host", config: "server { return 302 http://localhost/; }", allow: true},
 		{name: "log per host", config: "server { access_log {log}/app/$host.log; }", allow: true},
-		{name: "try files under a static dir", config: "server { root {mount}; try_files /static$uri =404; }", allow: true},
+		{name: "try files under a static dir", config: "server { location / { root {mount}; try_files /static$uri =404; } }", allow: true},
 		{name: "index names", config: "server { index index.html index.htm; }", allow: true},
-		{name: "fastcgi split ending in \\z", config: `server { root {mount}; location / { fastcgi_split_path_info ^(.+\.php)(/.+)\z; fastcgi_param PATH_TRANSLATED $document_root$fastcgi_path_info; } }`, allow: true},
-		{name: "fastcgi script under the root", config: "server { root {mount}; location / { fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name; } }", allow: true},
+		{name: "fastcgi split ending in \\z", config: `server { location / { root {mount}; fastcgi_split_path_info ^(.+\.php)(/.+)\z; fastcgi_param PATH_TRANSLATED $document_root$fastcgi_path_info; } }`, allow: true},
+		{name: "fastcgi script under the root", config: "server { location / { root {mount}; fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name; } }", allow: true},
 		{name: "try files fallback with a query", config: "server { try_files $uri $uri/ /index.php?$query_string; }", allow: true},
 	})
 
@@ -563,4 +563,66 @@ func TestReviewRegressions(t *testing.T) {
 	e.run(t, p, "http", []fixture{
 		{name: "error page with host from 1.29.4", config: "server { error_page 404 /e/$host; }", allow: true},
 	})
+}
+
+// TestURIWithoutLeadingSlash checks paths nginx appends the uri to where the uri need not start with /. A backend can
+// answer with X-Accel-Redirect: -other/secret, and nginx then serves root /srv/app as /srv/app-other/secret, a file
+// next to the app's directory.
+func TestURIWithoutLeadingSlash(t *testing.T) {
+	e := newDokkuEnv(t)
+	e.write(t, "{mount}-other/secret", "secret")
+	e.run(t, e.app(true, false), "http", []fixture{
+		{name: "root at the server level beside a backend", config: "server { root {mount}; location / { proxy_pass http://127.0.0.1:5000; } }", rule: "serve-path"},
+		{name: "root with a trailing slash at the server level", config: "server { root {mount}/; }", rule: "serve-path"},
+		{name: "root at the http level", config: "root {mount}; server { location / { proxy_pass http://127.0.0.1:5000; } }", rule: "serve-path"},
+		{name: "root in a regex location", config: `server { location ~ \.css$ { root {mount}; } }`, rule: "serve-path"},
+		{name: "root in a named location", config: "server { location @static { root {mount}; } }", rule: "serve-path"},
+		{name: "root in an if at the server level", config: "server { if ($request_method = GET) { root {mount}; } }", rule: "serve-path"},
+		{name: "alias in a regex location with try_files", config: "server { location ~ ^/s/ { alias {mount}; try_files $uri =404; } }", rule: "serve-path"},
+		{name: "alias in a regex location without try_files", config: "server { location ~ ^/s/ { alias {mount}; } }", rule: "serve-path"},
+		{name: "alias in a regex location with a nested try_files", config: `server { location ~ \.css$ { alias {mount}; location ~ \.css$ { try_files $uri =404; } } }`, rule: "serve-path"},
+		{name: "alias in a regex location with a nested prefix location", config: "server { location ~ -o { alias {mount}; location -o { try_files $uri =404; } } }", rule: "serve-path"},
+		{name: "alias in a named location", config: "server { location @static { alias {mount}; } }", rule: "serve-path"},
+		{name: "alias in an exact location", config: "server { location = /t { alias {mount}; try_files $uri-other/secret =404; } }", rule: "serve-path"},
+		{name: "alias in a one-argument exact location", config: "server { location =/t { alias {mount}; } }", rule: "serve-path"},
+		{name: "store under the document root of an alias", config: `server { location ~ \.dat$ { alias {mount}; proxy_store $document_root$uri; } }`, rule: "serve-path"},
+		{name: "file test under the document root of an alias", config: "server { location ~ -o { alias {mount}; if (-f $document_root$uri) { return 403; } } }", rule: "serve-path"},
+		{name: "script under the document root of an alias", config: `server { location ~ \.php$ { alias {mount}; fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name; } }`, rule: "serve-path"},
+		{name: "script under the real path root of an alias", config: `server { location ~ \.php$ { alias {mount}; fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name; } }`, rule: "serve-path"},
+		{name: "script name glued to the mount in a regex location", config: `server { location ~ \.php$ { fastcgi_param SCRIPT_FILENAME {mount}$fastcgi_script_name; } }`, rule: "serve-path"},
+		{name: "dot before the script name in a regex location", config: `server { location ~ \.php$ { fastcgi_param SCRIPT_FILENAME {mount}/.$fastcgi_script_name; } }`, rule: "dot-segment-in-path"},
+
+		{name: "root below the mount at the server level", config: "server { root {mount}/public; location / { proxy_pass http://127.0.0.1:5000; } }", allow: true},
+		{name: "root in a prefix location", config: "server { location /static/ { root {mount}; } }", allow: true},
+		{name: "root in an exact location", config: "server { location = /app.css { root {mount}; } }", allow: true},
+		{name: "root in a regex location inside a prefix location", config: `server { location /static/ { location ~ \.css$ { root {mount}; } } }`, allow: true},
+		{name: "alias in a regex location without try_files", config: `server { location ~ ^/s/app\.css$ { alias {mount}/app.css; } }`, allow: true},
+		{name: "alias with a trailing slash in a regex location with try_files", config: "server { location ~ ^/s/ { alias {mount}/; try_files $uri =404; } }", allow: true},
+		{name: "alias with a trailing slash in an exact location", config: "server { location = /t { alias {mount}/; try_files $uri-other/secret =404; } }", allow: true},
+		{name: "alias to a file in an exact location", config: "server { location = /app.css { alias {mount}/app.css; } }", allow: true},
+		{name: "alias in a regex location inside a prefix location", config: `server { location /s/ { location ~ \.css$ { alias {mount}; try_files $uri =404; } } }`, allow: true},
+		{name: "store under the document root of an alias with a trailing slash", config: `server { location ~ \.dat$ { alias {mount}/; proxy_store $document_root$uri; } }`, allow: true},
+		{name: "script under the document root of an alias with a trailing slash", config: `server { location ~ \.php$ { alias {mount}/; fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name; } }`, allow: true},
+		{name: "root with two trailing slashes at the server level", config: "server { root {mount}//; }", allow: true},
+		{name: "root in a one-argument exact location", config: "server { location =/app.css { root {mount}; } }", allow: true},
+		{name: "root in a one-argument prefix location", config: "server { location ^~/static/ { root {mount}; } }", allow: true},
+		{name: "script name glued to the mount in a prefix location", config: "server { location / { fastcgi_param SCRIPT_FILENAME {mount}$fastcgi_script_name; } }", allow: true},
+		{name: "script name after the mount in a regex location", config: `server { location ~ \.php$ { fastcgi_param SCRIPT_FILENAME {mount}/$fastcgi_script_name; } }`, allow: true},
+	})
+}
+
+// TestLiteralDotBeforeURIMessage checks that a literal .. before a uri variable is reported as a literal segment, not
+// as one its variables make
+func TestLiteralDotBeforeURIMessage(t *testing.T) {
+	e := newDokkuEnv(t)
+	for _, config := range []string{"server { try_files /..$uri =404; }", "server { rewrite ^ /..$uri; }"} {
+		report, err := e.check(t, e.app(true, false), "http", config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := describe(report)
+		if !strings.Contains(found, "may not use the . or .. segment ..") || strings.Contains(found, "empty or short") {
+			t.Errorf("%s: findings = %s, want the literal segment ..", config, found)
+		}
+	}
 }
