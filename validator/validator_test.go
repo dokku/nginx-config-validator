@@ -284,3 +284,24 @@ func TestCheckDefaultBlockDepth(t *testing.T) {
 		t.Errorf("a config nested more than %d deep should fail the check: %+v", DefaultLimits.MaxBlockDepth, report)
 	}
 }
+
+func TestCheckUnsetLimitsUseTheDefaults(t *testing.T) {
+	root := writeFiles(t, map[string]string{
+		"app.conf":   "location / {\n  include inc.conf;\n}\n",
+		"inc.conf":   "x;\n",
+		"deep.conf":  nested(DefaultLimits.MaxBlockDepth+1, "x;\n"),
+		"deep2.conf": nested(DefaultLimits.MaxBlockDepth, "x;\n"),
+	})
+	for _, limits := range []Limits{{}, {MaxFiles: 10}, {MaxIncludeDepth: -1, MaxBlockDepth: -1}} {
+		for entry, allowed := range map[string]bool{"app.conf": true, "deep2.conf": true, "deep.conf": false} {
+			seen := []string{}
+			_, err := check(t, root, Input{Entry: filepath.Join(root, entry), Context: "server", ConfRoot: root}, recordRule{seen: &seen}, limits)
+			if allowed && err != nil {
+				t.Errorf("%+v %s: %v", limits, entry, err)
+			}
+			if !allowed && err == nil {
+				t.Errorf("%+v %s: expected the default block depth to fail the check", limits, entry)
+			}
+		}
+	}
+}

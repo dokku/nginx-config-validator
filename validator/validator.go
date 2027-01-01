@@ -16,12 +16,30 @@ import (
 	"github.com/dokku/nginx-config-validator/rules"
 )
 
-// Limits bound how much a check reads
+// Limits bound how much a check reads. A field that is zero or less uses the value from DefaultLimits, so a caller that
+// sets only some fields keeps the defaults for the rest.
 type Limits struct {
 	MaxFiles        int
 	MaxBytes        int64
 	MaxIncludeDepth int
 	MaxBlockDepth   int
+}
+
+// withDefaults returns the limits with every field that is zero or less set from DefaultLimits
+func (l Limits) withDefaults() Limits {
+	if l.MaxFiles <= 0 {
+		l.MaxFiles = DefaultLimits.MaxFiles
+	}
+	if l.MaxBytes <= 0 {
+		l.MaxBytes = DefaultLimits.MaxBytes
+	}
+	if l.MaxIncludeDepth <= 0 {
+		l.MaxIncludeDepth = DefaultLimits.MaxIncludeDepth
+	}
+	if l.MaxBlockDepth <= 0 {
+		l.MaxBlockDepth = DefaultLimits.MaxBlockDepth
+	}
+	return l
 }
 
 // contextCheckInterval is how many statements a rule sees between checks of the context, so a cancelled or timed out
@@ -285,8 +303,10 @@ type loader struct {
 	bytes    int64
 }
 
-// load reads and parses one file and expands its includes. stack holds the files being read, to find cycles.
+// load reads and parses one file and expands its includes. stack holds the files being read, to find cycles. Unset
+// limits take their defaults here, where every read starts.
 func (l *loader) load(file string, parent *rules.Node, captureOnly bool, depth int, stack map[string]bool) ([]*rules.Node, error) {
+	l.limits = l.limits.withDefaults()
 	if err := l.ctx.Err(); err != nil {
 		return nil, err
 	}

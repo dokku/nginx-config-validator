@@ -107,7 +107,8 @@ type Node struct {
 }
 
 // NewNode returns a node for a statement under a parent, nil at the top level, with its enclosing block and depth
-// worked out once so that rules asking for them do not walk up the tree for every statement
+// worked out once. Parent and Depth then read them without walking up the tree, and BlockPath walks only the
+// enclosing blocks, skipping include directives, to build a new slice.
 func NewNode(statement *nginxconfig.Statement, parent *Node, inValueBlock bool, captureContextOnly bool) *Node {
 	n := &Node{Statement: statement, Parent: parent, InValueBlock: inValueBlock, CaptureContextOnly: captureContextOnly}
 	n.block = blockFrom(parent)
