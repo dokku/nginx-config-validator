@@ -69,6 +69,10 @@ if !report.Allowed {
 
 An error from `Check` means the check could not finish, and callers must treat it as not allowed.
 
+### Reports
+
+A report keeps at most 1000 findings. When a check finds more, the rest are counted but left out, the last finding has the rule ID `max-findings` and says how many were left out, and the config is not allowed.
+
 ## File access
 
 Files are read only through the given `fs.FS`, using absolute nginx paths from its root. Include globs are expanded with the parser's `IncludeFilesFS`, so they follow nginx's rules.

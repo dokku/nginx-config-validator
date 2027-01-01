@@ -234,6 +234,11 @@ type Context struct {
 	// Data is shared state rules compute once, keyed by name
 	Data map[string]any
 
+	// maxFindings is how many findings are kept once limited is set; dropped counts the findings left out after them
+	maxFindings int
+	limited     bool
+	dropped     int
+
 	rule     Rule
 	action   policy.Action
 	findings []Finding
@@ -262,6 +267,10 @@ func (c *Context) Report(n *Node, format string, args ...any) {
 
 // ReportAt records a finding for the current rule at a file and line
 func (c *Context) ReportAt(file string, line int, format string, args ...any) {
+	if c.limited && len(c.findings) >= c.maxFindings {
+		c.dropped++
+		return
+	}
 	meta := c.rule.Meta()
 	c.findings = append(c.findings, Finding{
 		RuleID:  meta.ID,
@@ -333,6 +342,17 @@ func (c *Context) Findings() []Finding {
 		return a.RuleID < b.RuleID
 	})
 	return findings
+}
+
+// LimitFindings sets how many findings the check keeps. Findings reported after that are counted, not kept.
+func (c *Context) LimitFindings(max int) {
+	c.maxFindings = max
+	c.limited = true
+}
+
+// DroppedFindings returns how many findings were left out because the check reached its limit
+func (c *Context) DroppedFindings() int {
+	return c.dropped
 }
 
 // EffectiveAction returns a rule's action under a policy: the policy's setting or the rule's default, forced to

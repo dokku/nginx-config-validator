@@ -17,8 +17,9 @@ import (
 )
 
 // Limits bound how much a check reads. A field that is zero or less uses the value from DefaultLimits, so a caller that
-// sets only some fields keeps the defaults for the rest.
+// sets only some fields keeps the defaults for the rest. MaxFindings is how many findings a report keeps.
 type Limits struct {
+	MaxFindings     int
 	MaxFiles        int
 	MaxBytes        int64
 	MaxIncludeDepth int
@@ -47,10 +48,16 @@ func (l Limits) withDefaults() Limits {
 const contextCheckInterval = 256
 
 // DefaultLimits are the limits Check uses
-var DefaultLimits = Limits{MaxFiles: 1000, MaxBytes: 16 << 20, MaxIncludeDepth: 10, MaxBlockDepth: 64}
+var DefaultLimits = Limits{MaxFiles: 1000, MaxBytes: 16 << 20, MaxIncludeDepth: 10, MaxBlockDepth: 64, MaxFindings: 1000}
 
 // Contexts are the values Input.Context accepts
 var Contexts = []string{"main", "http", "server", "location", "stream", "stream.server"}
+
+// FindingLimitID is the rule ID of the last finding of a report that reached Limits.MaxFindings
+const FindingLimitID = "max-findings"
+
+// FindingLimitDocs describes the finding limit
+const FindingLimitDocs = "https://github.com/dokku/nginx-config-validator#reports"
 
 // Input is what to check
 type Input struct {
@@ -143,6 +150,11 @@ func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.
 
 	config := &rules.Config{Entry: in.Entry, Root: rootBlocks(in.Context), ConfRoot: in.ConfRoot}
 	c := rules.NewContext(config, p, checker)
+	maxFindings := limits.MaxFindings
+	if maxFindings <= 0 {
+		maxFindings = DefaultLimits.MaxFindings
+	}
+	c.LimitFindings(maxFindings)
 
 	follow := func(n *rules.Node, file string) bool {
 		for _, rule := range active {
@@ -199,6 +211,17 @@ func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.
 		if finding.Action == policy.ActionRefuse {
 			report.Allowed = false
 		}
+	}
+	if dropped := c.DroppedFindings(); dropped > 0 {
+		report.Allowed = false
+		report.Findings = append(report.Findings, Finding{
+			RuleID:  FindingLimitID,
+			Risk:    policy.RiskHigh,
+			Action:  policy.ActionRefuse,
+			Message: fmt.Sprintf("%d more findings were left out after the first %d, so the config is not allowed", dropped, maxFindings),
+			File:    in.Entry,
+			DocsURL: FindingLimitDocs,
+		})
 	}
 	return report, nil
 }
