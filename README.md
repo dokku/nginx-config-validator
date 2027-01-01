@@ -112,6 +112,8 @@ nginx:
   max: latest
 ```
 
+An unset `nginx.min` is the oldest release in the directive tables. An unset `nginx.max`, or `latest`, is the newest release in the tables, or `nginx.min` when that is newer, so a policy can name a release the tables do not list yet. `nginx.min` may not be above an explicit `nginx.max`.
+
 `nginx.distro`, one of `ubuntu-22.04`, `ubuntu-24.04`, `ubuntu-26.04`, `debian-12` and `debian-13`, sets the releases and modules from that distro's packages instead, and may not be set together with `nginx.min`, `nginx.max` or `nginx.modules`.
 
 Each rule has a default action of `refuse`, `warn` or `off`, which `rules.<id>.action` changes. `max_risk` makes every rule above that risk refuse, unless it is `off`. `nginx-config-validator rules --format json` lists the rules with their options.
@@ -169,11 +171,13 @@ The version-aware rules read the tables in `data`:
   bash internal/distros/distros.sh
   ```
 
-- `data/cves.json`: the advisories on [nginx.org's security advisories page](https://nginx.org/en/security_advisories.html). A daily CI job rebuilds it and opens a pull request when it changes. To rebuild it by hand:
+- `data/cves.json`: the advisories on [nginx.org's security advisories page](https://nginx.org/en/security_advisories.html). A daily CI job rebuilds it and opens a pull request naming the advisories added, removed and changed. To rebuild it by hand:
 
   ```shell
   curl -sL https://nginx.org/en/security_advisories.html | go run ./internal/cves -out data/cves.json
   ```
+
+  The rebuild prints the advisories it adds, removes and changes. It fails when the page yields fewer advisories than the committed table, and names the ones removed. If nginx.org withdrew or merged an advisory, check the page and run it again with `-allow-fewer`.
 
 Both jobs run the Go checks before opening a pull request. Pull requests opened by GitHub Actions do not start the CI workflow, so maintainers close and reopen a data pull request to run CI on it.
 

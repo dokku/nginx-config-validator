@@ -185,3 +185,21 @@ func TestParseSortsModules(t *testing.T) {
 		t.Error("expected an error for invalid JSON")
 	}
 }
+
+func TestHasControl(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Buffer overflow in the ngx_http_mp4_module": false,
+		"Überlauf":  false,
+		"a\x1b[31m": true,
+		"a\u0085":   true,
+		"a\u202eb":  true,
+		"a\u200bb":  true,
+		"a\u2028b":  true,
+		"a\u2029b":  true,
+		"a\ufeffb":  true,
+	} {
+		if got := HasControl(text); got != want {
+			t.Errorf("HasControl(%q) = %t, want %t", text, got, want)
+		}
+	}
+}

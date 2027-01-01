@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"unicode"
 )
 
 //go:embed deprecations.json
@@ -97,10 +98,11 @@ func KnownSeverity(value string) bool {
 	return value == "major" || value == "medium" || value == "low"
 }
 
-// HasControl returns whether text holds a control character, which could change how a finding prints
+// HasControl returns whether text holds a control character, a Unicode format character such as U+202E, or a line or
+// paragraph separator, any of which could change how a finding prints
 func HasControl(text string) bool {
 	for _, r := range text {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == 0x2028 || r == 0x2029 || unicode.Is(unicode.Cf, r) {
 			return true
 		}
 	}

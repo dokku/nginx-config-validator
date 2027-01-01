@@ -102,7 +102,10 @@ func TestLoadRefusesInvalidPolicies(t *testing.T) {
 		"distro with versions":   "version: 1\nnginx:\n  distro: ubuntu-22.04\n  min: 1.18.0\n",
 		"distro with modules":    "version: 1\nnginx:\n  distro: debian-12\n  modules: [lua]\n",
 		"unknown distro":         "version: 1\nnginx:\n  distro: ubuntu-20.04\n",
+		"min above max":          "version: 1\nnginx:\n  min: 1.26.0\n  max: 1.24.0\n",
 		"bad version":            "version: 1\nnginx:\n  min: one\n",
+		"unparseable min":        "version: 1\nnginx:\n  min: 1.99999999999999999999.0\n  max: 1.24.0\n",
+		"unparseable max":        "version: 1\nnginx:\n  max: 1.99999999999999999999.0\n",
 		"bad action":             "version: 1\nrules:\n  serve-path: {action: block}\n",
 		"bad CIDR":               "version: 1\nupstreams:\n  allow: [10.0.0.0]\n",
 		"bad hostnames mode":     "version: 1\nupstreams:\n  hostnames: some\n",
@@ -117,6 +120,21 @@ func TestLoadRefusesInvalidPolicies(t *testing.T) {
 	for name, input := range cases {
 		if _, err := Load(strings.NewReader(input)); err == nil {
 			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestLoadComparesNginxVersionsByNumber(t *testing.T) {
+	for _, input := range []string{
+		"version: 1\nnginx:\n  min: 1.9.0\n  max: 1.10.0\n",
+		"version: 1\nnginx:\n  min: 1.24.0\n  max: 1.24.0\n",
+		"version: 1\nnginx:\n  min: 1.31.0\n  max: latest\n",
+		"version: 1\nnginx:\n  min: 99.0.0\n  max: 99.0.1\n",
+		"version: 1\nnginx:\n  min: 99.0.0\n",
+		"version: 1\nnginx:\n  min: 99.0.0\n  max: latest\n",
+	} {
+		if _, err := Load(strings.NewReader(input)); err != nil {
+			t.Errorf("%q: %v", input, err)
 		}
 	}
 }

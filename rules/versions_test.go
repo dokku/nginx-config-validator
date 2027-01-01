@@ -68,6 +68,8 @@ func TestNginxRange(t *testing.T) {
 		{policy.Nginx{}, directives.NginxVersions()[0], directives.LatestVersion()},
 		{policy.Nginx{Min: "1.24.0", Max: "latest"}, "1.24.0", directives.LatestVersion()},
 		{policy.Nginx{Min: "1.24.0", Max: "1.26.0"}, "1.24.0", "1.26.0"},
+		{policy.Nginx{Min: "99.0.0"}, "99.0.0", "99.0.0"},
+		{policy.Nginx{Min: "99.0.0", Max: "latest"}, "99.0.0", "99.0.0"},
 		{policy.Nginx{Distro: "ubuntu-22.04"}, "1.18.0", "1.18.1"},
 	}
 	for _, tc := range cases {
@@ -118,5 +120,20 @@ func TestVersionStateIsComputedOncePerCheck(t *testing.T) {
 	}
 	if removed, ok := first.removedIn("ssl"); !ok || removed != "1.25.1" || first.removed["ssl"] != "1.25.1" {
 		t.Errorf("removedIn(ssl) = %q, %t, and is not cached", removed, ok)
+	}
+}
+
+func TestCVEAdviceAboveTheMaximum(t *testing.T) {
+	cve := data.CVE{ID: "CVE-2099-1", NotVulnerable: []string{"99.0.1+"}, Vulnerable: []string{"1.0.0-99.0.0"}}
+	latest := directives.LatestVersion()
+	got := cveAdvice(cve, "1.24.0", "1.24.0", latest, false)
+	want := "its branch has no fix, and it is fixed in 99.0.1, so raise nginx.min to at least 99.0.1"
+	if got != want {
+		t.Errorf("nginx.max unset:\n  got  %s\n  want %s", got, want)
+	}
+	got = cveAdvice(cve, "1.24.0", "1.24.0", "1.26.0", true)
+	want = "its branch has no fix, and it is fixed in 99.0.1, above nginx.max 1.26.0, so raise nginx.min and nginx.max to at least 99.0.1"
+	if got != want {
+		t.Errorf("nginx.max set:\n  got  %s\n  want %s", got, want)
 	}
 }

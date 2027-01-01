@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/dokku/nginx-config-validator/data"
+	"github.com/dokku/nginx-config-validator/directives"
 	"github.com/dokku/nginx-config-validator/units"
 	"go.yaml.in/yaml/v3"
 )
@@ -228,12 +229,22 @@ func (p *Policy) Validate() error {
 		}
 	}
 	for _, field := range []struct{ name, value string }{{"nginx.min", p.Nginx.Min}, {"nginx.max", p.Nginx.Max}} {
-		if field.value != "" && field.value != "latest" && !isVersion(field.value) {
+		if field.value == "" || field.value == "latest" {
+			continue
+		}
+		if _, err := directives.ParseVersion(field.value); !isVersion(field.value) || err != nil {
 			add("%s must be a version such as 1.24.0 or latest, got %q", field.name, field.value)
 		}
 	}
 	if p.Nginx.Min == "latest" {
 		add("nginx.min may not be latest")
+	}
+	if isVersion(p.Nginx.Min) && isVersion(p.Nginx.Max) {
+		minimum, errMin := directives.ParseVersion(p.Nginx.Min)
+		maximum, errMax := directives.ParseVersion(p.Nginx.Max)
+		if errMin == nil && errMax == nil && directives.CompareVersions(minimum, maximum) > 0 {
+			add("nginx.min %s may not be above nginx.max %s", p.Nginx.Min, p.Nginx.Max)
+		}
 	}
 
 	switch p.Paths.Check {

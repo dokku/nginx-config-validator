@@ -4,6 +4,7 @@
 //
 // It fails rather than drop data: on any release item, label or link it does not recognise, on an advisory with more
 // than one CVE, on text with control characters, and when the page yields fewer advisories than the table it replaces.
+// It prints the advisories it adds, removes and changes compared with that table, one per line.
 package main
 
 import (
@@ -14,6 +15,7 @@ import (
 	"html"
 	"io"
 	"os"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -40,16 +42,18 @@ var otherLinks = regexp.MustCompile(`^(The patch|pgp|VU#\d+|CORE-\d+-\d+)$`)
 
 func main() {
 	out := flag.String("out", "data/cves.json", "the file to write")
+	allowFewer := flag.Bool("allow-fewer", false, "write the table even when it has fewer advisories than the one it replaces, as when nginx.org withdraws or merges an advisory")
 	flag.Parse()
 
-	if err := run(os.Stdin, *out); err != nil {
+	if err := run(os.Stdin, os.Stdout, *out, *allowFewer); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-// run parses the page and writes the table, refusing a table with fewer advisories than the one it replaces
-func run(r io.Reader, out string) error {
+// run parses the page and writes the table, refusing a table with fewer advisories than the one it replaces unless
+// allowFewer is set. It writes the advisories added, removed and changed compared with that table to w.
+func run(r io.Reader, w io.Writer, out string, allowFewer bool) error {
 	page, err := io.ReadAll(r)
 	if err != nil {
 		return err
@@ -59,18 +63,24 @@ func run(r io.Reader, out string) error {
 		return err
 	}
 
+	old := []data.CVE{}
 	previous, err := os.ReadFile(out)
 	switch {
 	case err == nil:
-		var old []data.CVE
 		if err := json.Unmarshal(previous, &old); err != nil {
 			return fmt.Errorf("%s: %w", out, err)
 		}
-		if len(cves) < len(old) {
-			return fmt.Errorf("the page yields %d advisories, fewer than the %d in %s", len(cves), len(old), out)
-		}
 	case !errors.Is(err, os.ErrNotExist):
 		return err
+	}
+	changes := describeChanges(old, cves)
+	if len(cves) < len(old) && !allowFewer {
+		return fmt.Errorf("the page yields %d advisories, fewer than the %d in %s; if nginx.org withdrew or merged an advisory, check the page and run again with -allow-fewer:\n%s", len(cves), len(old), out, strings.Join(changes, "\n"))
+	}
+	for _, change := range changes {
+		if _, err := fmt.Fprintln(w, change); err != nil {
+			return err
+		}
 	}
 
 	encoded, err := json.MarshalIndent(cves, "", "  ")
@@ -80,9 +90,65 @@ func run(r io.Reader, out string) error {
 	return os.WriteFile(out, append(encoded, '\n'), 0o644)
 }
 
-// parse reads every advisory on the page. Ranges for nginx/Windows only are left out, as are advisories listed as
-// affecting every release with no fix, and advisories with no CVE that affect only nginx/Windows. A page with no
-// advisory is an error, so a changed layout is not written as an empty table.
+// describeChanges returns a line for each advisory added, removed or changed between two tables, sorted by CVE
+func describeChanges(old []data.CVE, current []data.CVE) []string {
+	before, after := map[string]data.CVE{}, map[string]data.CVE{}
+	for _, cve := range old {
+		before[cve.ID] = cve
+	}
+	for _, cve := range current {
+		after[cve.ID] = cve
+	}
+	ids := []string{}
+	for id := range before {
+		ids = append(ids, id)
+	}
+	for id := range after {
+		if _, ok := before[id]; !ok {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	lines := []string{}
+	for _, id := range ids {
+		a, inBefore := before[id]
+		b, inAfter := after[id]
+		switch {
+		case !inBefore:
+			lines = append(lines, fmt.Sprintf("Added %s (%s).", id, codeSpan(b.Title)))
+		case !inAfter:
+			lines = append(lines, fmt.Sprintf("Removed %s (%s).", id, codeSpan(a.Title)))
+		case !reflect.DeepEqual(a, b):
+			lines = append(lines, fmt.Sprintf("Changed %s (%s).", id, codeSpan(b.Title)))
+		}
+	}
+	return lines
+}
+
+// codeSpan returns text as a Markdown code span, so the pull request body shows a title as written rather than as
+// Markdown or HTML: its fence is one backtick longer than the longest run of backticks in the text, and it is padded
+// with spaces when the text starts or ends with a backtick
+func codeSpan(text string) string {
+	longest, run := 0, 0
+	for _, r := range text {
+		if r == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", longest+1)
+	if strings.HasPrefix(text, "`") || strings.HasSuffix(text, "`") {
+		text = " " + text + " "
+	}
+	return fence + text + fence
+}
+
+// parse reads every advisory on the page. Two kinds of advisory are left out: one whose vulnerable releases are all
+// nginx/Windows ranges, and one listed as "Vulnerable: all" with no fixed release. nginx/Windows ranges are also left
+// out of advisories that have other ranges. Every other advisory must have a CVE and a vulnerable release range, or
+// the page is an error, as is a page with no advisory, so a changed layout is not written as an empty table.
 func parse(page string) ([]data.CVE, error) {
 	cves := []data.CVE{}
 	for _, match := range entryPattern.FindAllStringSubmatch(page, -1) {
@@ -110,11 +176,14 @@ func parseEntry(entry string) (data.CVE, bool, error) {
 		return cve, false, err
 	}
 	cve.Title = title
+	if title == "" {
+		return cve, false, fmt.Errorf("an advisory has no title")
+	}
 	fail := func(format string, args ...any) (data.CVE, bool, error) {
 		return cve, false, fmt.Errorf("%s: %s", cve.Title, fmt.Sprintf(format, args...))
 	}
 
-	every := false
+	every, windows, vulnerableLine := false, false, false
 	for _, part := range parts[1:] {
 		plain, err := text(part)
 		if err != nil {
@@ -140,6 +209,7 @@ func parseEntry(entry string) (data.CVE, bool, error) {
 				}
 			}
 		case strings.HasPrefix(plain, "Vulnerable:"):
+			vulnerableLine = true
 			for _, item := range list(strings.TrimPrefix(plain, "Vulnerable:")) {
 				switch {
 				case rangePattern.MatchString(item):
@@ -148,6 +218,7 @@ func parseEntry(entry string) (data.CVE, bool, error) {
 					}
 					cve.Vulnerable = append(cve.Vulnerable, item)
 				case windowsPattern.MatchString(item):
+					windows = true
 				case item == "all":
 					every = true
 				default:
@@ -190,12 +261,20 @@ func parseEntry(entry string) (data.CVE, bool, error) {
 	}
 
 	switch {
+	case every && len(cve.NotVulnerable) > 0:
+		return fail("listed as affecting every release, with fixed releases %s", strings.Join(cve.NotVulnerable, ", "))
 	case every && len(cve.Vulnerable) == 0:
 		return cve, false, nil
-	case cve.ID == "" && len(cve.Vulnerable) > 0:
-		return fail("no CVE for an advisory that affects nginx outside Windows")
-	case cve.ID == "" || len(cve.Vulnerable) == 0:
+	case every:
+		return fail("listed as affecting every release and also %s", strings.Join(cve.Vulnerable, ", "))
+	case windows && len(cve.Vulnerable) == 0 && !every:
 		return cve, false, nil
+	case !vulnerableLine:
+		return fail("no Vulnerable line")
+	case len(cve.Vulnerable) == 0:
+		return fail("no vulnerable release range")
+	case cve.ID == "":
+		return fail("no CVE for an advisory that affects nginx outside Windows")
 	}
 	return cve, true, nil
 }
