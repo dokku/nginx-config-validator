@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"strings"
 
 	nginxconfig "github.com/dokku/nginx-config-parser"
@@ -419,7 +420,8 @@ func (l *loader) read(file string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is not a regular file", file)
 	}
-	if l.bytes+info.Size() > l.limits.MaxBytes {
+	remaining := l.limits.MaxBytes - l.bytes
+	if info.Size() > remaining {
 		return nil, fmt.Errorf("the config is larger than %d bytes", l.limits.MaxBytes)
 	}
 
@@ -428,11 +430,15 @@ func (l *loader) read(file string) ([]byte, error) {
 		return nil, readError(file, err)
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, l.limits.MaxBytes-l.bytes+1))
+	readLimit := remaining
+	if readLimit < math.MaxInt64 {
+		readLimit++
+	}
+	data, err := io.ReadAll(io.LimitReader(f, readLimit))
 	if err != nil {
 		return nil, readError(file, err)
 	}
-	if l.bytes+int64(len(data)) > l.limits.MaxBytes {
+	if int64(len(data)) > remaining {
 		return nil, fmt.Errorf("the config is larger than %d bytes", l.limits.MaxBytes)
 	}
 

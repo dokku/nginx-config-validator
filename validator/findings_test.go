@@ -2,6 +2,7 @@ package validator
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,5 +85,19 @@ func TestCheckUnsetFindingLimitUsesTheDefault(t *testing.T) {
 	}
 	if !report.Allowed || len(report.Findings) != 1 {
 		t.Errorf("an unset finding limit should keep the default: %+v", report)
+	}
+}
+
+func TestCheckLargestByteLimitStillReads(t *testing.T) {
+	root := writeFiles(t, map[string]string{"app.conf": "include inc.conf;\nrefuse_me;\n", "inc.conf": "refuse_me;\n"})
+	limits := DefaultLimits
+	limits.MaxBytes = math.MaxInt64
+	seen := []string{}
+	report, err := check(t, root, Input{Entry: filepath.Join(root, "app.conf"), Context: "http", ConfRoot: root}, recordRule{seen: &seen}, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Allowed || len(report.Findings) != 2 {
+		t.Errorf("every file should be read with the largest byte limit: %+v", report)
 	}
 }
