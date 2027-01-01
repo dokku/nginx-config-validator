@@ -1,0 +1,7 @@
+/dev/null
+/dev/urandom
+/etc/localtime
+/etc/nsswitch.conf
+/proc/self
+/usr/lib/locale
+/usr/share/zoneinfo

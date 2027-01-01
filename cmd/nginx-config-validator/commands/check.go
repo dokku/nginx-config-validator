@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/dokku/nginx-config-validator/custom"
+	"github.com/dokku/nginx-config-validator/internal/sandbox"
 	"github.com/dokku/nginx-config-validator/policy"
 	"github.com/dokku/nginx-config-validator/presets"
 	"github.com/dokku/nginx-config-validator/report"
@@ -25,6 +26,12 @@ const ExitRefused = 1
 // ExitCouldNotCheck is the exit code when the check could not finish, including an invalid policy file
 const ExitCouldNotCheck = 3
 
+// DockerBinary is the docker binary --sandbox-test runs, docker on PATH when empty
+var DockerBinary = ""
+
+// SandboxDocsURL is the docs page findings of --sandbox-test link to
+const SandboxDocsURL = "https://github.com/dokku/nginx-config-validator/blob/main/docs/sandbox-test.md"
+
 // CheckCommand checks a config or fragment against a policy
 type CheckCommand struct {
 	command.Meta
@@ -35,6 +42,9 @@ type CheckCommand struct {
 	confRoot       string
 	captureContext []string
 	format         string
+	sandboxTest    bool
+	image          string
+	network        string
 }
 
 // Name returns the command name
@@ -62,6 +72,10 @@ func (c *CheckCommand) Examples() []command.Example {
 		{
 			Description: "Check a full config against the standard preset",
 			Command:     fmt.Sprintf("%s %s --preset standard /etc/nginx/nginx.conf", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Check a config, then run nginx -t on it in a throwaway container with no network",
+			Command:     fmt.Sprintf("%s %s --preset standard --sandbox-test --network none /etc/nginx/nginx.conf", c.AppName(), c.Name()),
 		},
 		{
 			Description: "Check a fragment included into a server block, as SARIF",
@@ -96,6 +110,9 @@ func (c *CheckCommand) FlagSet() *flag.FlagSet {
 	f.StringVar(&c.confRoot, "conf-root", "", "the directory relative paths resolve against (default: the file's directory)")
 	f.StringSliceVar(&c.captureContext, "capture-context", []string{}, "a file whose regexes set captures for this one, without being checked; repeatable")
 	f.StringVar(&c.format, "format", "text", fmt.Sprintf("the output format: %s", strings.Join(report.Formats, ", ")))
+	f.BoolVar(&c.sandboxTest, "sandbox-test", false, "run nginx -t in a throwaway container after the policy allows the config")
+	f.StringVar(&c.image, "image", "", "the nginx image for --sandbox-test (default: nginx:<nginx.max>, or nginx:mainline)")
+	f.StringVar(&c.network, "network", "bridge", "the container network for --sandbox-test: bridge, none")
 	return f
 }
 
@@ -110,6 +127,7 @@ func (c *CheckCommand) AutocompleteFlags() complete.Flags {
 			"--conf-root":       complete.PredictDirs("*"),
 			"--capture-context": complete.PredictFiles("*"),
 			"--format":          complete.PredictSet(report.Formats...),
+			"--network":         complete.PredictSet(sandbox.Networks...),
 		},
 	)
 }
@@ -134,6 +152,15 @@ func (c *CheckCommand) run(ctx context.Context, arguments map[string]command.Arg
 	}
 	if c.preset != "" && !validFormat(c.preset, presets.Names) {
 		return command.NewUsageError("unknown preset %q, expected one of %s", c.preset, strings.Join(presets.Names, ", "))
+	}
+	if !validFormat(c.network, sandbox.Networks) {
+		return command.NewUsageError("unknown network %q, expected one of %s", c.network, strings.Join(sandbox.Networks, ", "))
+	}
+	if !c.sandboxTest && (c.image != "" || c.network != "bridge") {
+		return command.NewUsageError("--image and --network need --sandbox-test")
+	}
+	if strings.HasPrefix(c.image, "-") {
+		return command.NewUsageError("invalid image %q", c.image)
 	}
 	if !validFormat(c.format, report.Formats) {
 		return command.NewUsageError("unknown format %q, expected one of %s", c.format, strings.Join(report.Formats, ", "))
@@ -178,6 +205,12 @@ func (c *CheckCommand) run(ctx context.Context, arguments map[string]command.Arg
 		return couldNotCheck(err.Error(), nil)
 	}
 
+	if result.Allowed && c.sandboxTest {
+		if err := c.runSandbox(ctx, p, result, entry, confRoot); err != nil {
+			return err
+		}
+	}
+
 	var out strings.Builder
 	baseDir, _ := os.Getwd()
 	if err := report.Write(&out, c.format, result, report.Options{Catalog: reportCatalog(p), Version: c.Version(), Quiet: c.IsQuiet(), BaseDir: baseDir}); err != nil {
@@ -202,6 +235,83 @@ func reportCatalog(p *policy.Policy) []rules.Rule {
 		return catalog
 	}
 	return append(catalog, customRules...)
+}
+
+// runSandbox runs nginx -t on an allowed config and adds a refusing finding to the report when nginx refuses it
+func (c *CheckCommand) runSandbox(ctx context.Context, p *policy.Policy, result *validator.Report, entry string, confRoot string) error {
+	opts := sandbox.Options{
+		Docker:    DockerBinary,
+		Image:     c.image,
+		Network:   c.network,
+		Entry:     entry,
+		Context:   c.context,
+		ConfRoot:  confRoot,
+		Files:     result.Files,
+		ReadPaths: result.ReadPaths,
+		ServeDirs: p.Paths.Serve,
+		WriteDirs: append(append([]string{}, p.Paths.Log...), p.Paths.Cache...),
+		UID:       os.Getuid(),
+		GID:       os.Getgid(),
+	}
+	if _, err := os.Stat("/proc/sys/net/ipv6"); err == nil {
+		opts.IPv6 = true
+	}
+	if opts.Image == "" {
+		opts.Image = sandbox.DefaultImage(p.Nginx.Max)
+		if p.Nginx.Distro != "" {
+			_, tag, err := sandbox.DistroDockerfile(p.Nginx.Distro)
+			if err != nil {
+				return couldNotCheck(err.Error(), nil)
+			}
+			opts.Image = tag
+		}
+	}
+
+	distro := p.Nginx.Distro
+	if c.image != "" {
+		distro = ""
+	}
+	if err := opts.Prepare(ctx, distro); err != nil {
+		return sandboxError(err)
+	}
+	dirs, err := opts.BuildDirs(ctx)
+	if err != nil {
+		return sandboxError(err)
+	}
+	opts.ImageDirs = dirs
+	outcome, err := opts.Run(ctx)
+	if err != nil {
+		return sandboxError(err)
+	}
+	if outcome.Passed {
+		return nil
+	}
+	result.Allowed = false
+	for _, message := range outcome.Messages(entry) {
+		text := "nginx -t refused the config: " + message.Text
+		if opts.UID == 0 && strings.Contains(message.Text, "Permission denied") {
+			text += fmt.Sprintf("; nginx -t runs as uid %d when the check runs as root, so every file the config reads must be readable by that user", sandbox.NobodyID)
+		}
+		result.Findings = append(result.Findings, validator.Finding{
+			RuleID:  "sandbox-test",
+			Risk:    policy.RiskHigh,
+			Action:  policy.ActionRefuse,
+			Message: text,
+			File:    message.File,
+			Line:    message.Line,
+			DocsURL: SandboxDocsURL,
+		})
+	}
+	return nil
+}
+
+// sandboxError returns the exit for an error of the sandbox: a cancelled context as it is, anything else as could not
+// check
+func sandboxError(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return err
+	}
+	return couldNotCheck("--sandbox-test could not run nginx -t: "+err.Error(), nil)
 }
 
 // loadPolicy returns the preset named by --preset, or the policy file named by --policy

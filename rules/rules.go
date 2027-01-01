@@ -246,11 +246,12 @@ type Context struct {
 	droppedRefusals int
 	replaceable     []int
 
-	rule     Rule
-	action   policy.Action
-	findings []Finding
-	err      error
-	ctx      context.Context
+	rule      Rule
+	action    policy.Action
+	findings  []Finding
+	err       error
+	ctx       context.Context
+	readPaths []string
 }
 
 // NewContext returns a context for one check
@@ -366,6 +367,21 @@ func (c *Context) ListOption(name string) []string {
 		list = append(list, fmt.Sprint(value))
 	}
 	return list
+}
+
+// allowRead records a file without variables that read-path allowed
+func (c *Context) allowRead(path string) {
+	for _, seen := range c.readPaths {
+		if seen == path {
+			return
+		}
+	}
+	c.readPaths = append(c.readPaths, path)
+}
+
+// ReadPaths returns the files without variables that read-path allowed, in the order found
+func (c *Context) ReadPaths() []string {
+	return append([]string{}, c.readPaths...)
 }
 
 // Findings returns the findings recorded so far, sorted by file, line and rule

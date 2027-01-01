@@ -108,6 +108,12 @@ type Report struct {
 
 	// FindingsLeftOut is how many findings the check left out because it reached Limits.MaxFindings
 	FindingsLeftOut int `json:"findings_left_out,omitempty"`
+
+	// Files are every config file the check read, in the order read
+	Files []string `json:"-"`
+
+	// ReadPaths are the absolute files without variables that read-path allowed, such as certificates
+	ReadPaths []string `json:"-"`
 }
 
 // LoadPolicy reads a policy and validates it, including its rule settings against the built-in rules, and compiles
@@ -224,7 +230,7 @@ func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.
 	}
 
 	findings := rules.DropSuperseded(c.Findings(), catalog)
-	report := &Report{Allowed: true, Findings: findings}
+	report := &Report{Allowed: true, Findings: findings, Files: append([]string{}, config.Files...), ReadPaths: c.ReadPaths()}
 	for _, finding := range findings {
 		if finding.Action == policy.ActionRefuse {
 			report.Allowed = false
