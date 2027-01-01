@@ -18,7 +18,8 @@ import (
 )
 
 // Limits bound how much a check reads. A field that is zero or less uses the value from DefaultLimits, so a caller that
-// sets only some fields keeps the defaults for the rest. MaxFindings is how many findings a report keeps.
+// sets only some fields keeps the defaults for the rest. MaxFindings is how many findings a report keeps; zero or less
+// uses 1000.
 type Limits struct {
 	MaxFindings     int
 	MaxFiles        int
@@ -49,10 +50,13 @@ func (l Limits) withDefaults() Limits {
 const contextCheckInterval = 256
 
 // DefaultLimits are the limits Check uses
-var DefaultLimits = Limits{MaxFiles: 1000, MaxBytes: 16 << 20, MaxIncludeDepth: 10, MaxBlockDepth: 64, MaxFindings: 1000}
+var DefaultLimits = Limits{MaxFiles: 1000, MaxBytes: 16 << 20, MaxIncludeDepth: 10, MaxBlockDepth: 64, MaxFindings: defaultMaxFindings}
 
 // Contexts are the values Input.Context accepts
 var Contexts = []string{"main", "http", "server", "location", "stream", "stream.server"}
+
+// defaultMaxFindings is the finding limit when Limits.MaxFindings is zero or less, whatever DefaultLimits holds
+const defaultMaxFindings = 1000
 
 // FindingLimitID is the rule ID of the last finding of a report that reached Limits.MaxFindings
 const FindingLimitID = "max-findings"
@@ -86,8 +90,12 @@ type Report struct {
 	// Allowed is true when no finding has the action refuse
 	Allowed bool `json:"allowed"`
 
-	// Findings are sorted by file and line
+	// Findings are sorted by file and line, except that when the check reached Limits.MaxFindings, the last finding
+	// has the rule ID FindingLimitID and says how many findings were left out
 	Findings []Finding `json:"findings"`
+
+	// FindingsLeftOut is how many findings the check left out because it reached Limits.MaxFindings
+	FindingsLeftOut int `json:"findings_left_out,omitempty"`
 }
 
 // LoadPolicy reads a policy and validates it, including its rule settings against the built-in rules, and compiles
@@ -153,7 +161,7 @@ func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.
 	c := rules.NewContext(config, p, checker)
 	maxFindings := limits.MaxFindings
 	if maxFindings <= 0 {
-		maxFindings = DefaultLimits.MaxFindings
+		maxFindings = defaultMaxFindings
 	}
 	c.LimitFindings(maxFindings)
 
@@ -215,11 +223,12 @@ func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.
 	}
 	if dropped := c.DroppedFindings(); dropped > 0 {
 		report.Allowed = false
+		report.FindingsLeftOut = dropped
 		report.Findings = append(report.Findings, Finding{
 			RuleID:  FindingLimitID,
 			Risk:    policy.RiskHigh,
 			Action:  policy.ActionRefuse,
-			Message: fmt.Sprintf("%d more findings were left out after the first %d, so the config is not allowed", dropped, maxFindings),
+			Message: leftOutMessage(dropped, c.DroppedRefusals(), maxFindings),
 			File:    in.Entry,
 			DocsURL: FindingLimitDocs,
 		})
@@ -274,6 +283,19 @@ func subscriptions(meta rules.Meta) map[string]bool {
 		set[name] = true
 	}
 	return set
+}
+
+// leftOutMessage says how many findings, and how many refusals among them, a check left out
+func leftOutMessage(dropped int, refusals int, kept int) string {
+	findings := fmt.Sprintf("%d more findings were", dropped)
+	if dropped == 1 {
+		findings = "1 more finding was"
+	}
+	refused := fmt.Sprintf("%d of them refusals", refusals)
+	if refusals == 1 {
+		refused = "1 of them a refusal"
+	}
+	return fmt.Sprintf("%s left out after the first %d, %s, so the config is not allowed; refusals are kept before warnings", findings, kept, refused)
 }
 
 // validateInput checks the input's fields

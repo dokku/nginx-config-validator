@@ -30,7 +30,7 @@ func TestCheckLimitsFindings(t *testing.T) {
 		t.Fatalf("got %d findings, want %d and one saying how many were left out", len(report.Findings), DefaultLimits.MaxFindings)
 	}
 	last := report.Findings[len(report.Findings)-1]
-	if last.RuleID != FindingLimitID || last.Action != policy.ActionRefuse || !strings.HasPrefix(last.Message, "2000 more findings were left out after the first 1000") {
+	if last.RuleID != FindingLimitID || last.Action != policy.ActionRefuse || !strings.HasPrefix(last.Message, "2000 more findings were left out after the first 1000, 2000 of them refusals,") {
 		t.Errorf("the last finding should say how many were left out: %+v", last)
 	}
 
@@ -99,5 +99,57 @@ func TestCheckLargestByteLimitStillReads(t *testing.T) {
 	}
 	if report.Allowed || len(report.Findings) != 2 {
 		t.Errorf("every file should be read with the largest byte limit: %+v", report)
+	}
+}
+
+// refuseRule refuses the statement named refuse_me
+type refuseRule struct{}
+
+func (r refuseRule) Meta() rules.Meta {
+	return rules.Meta{ID: "refuse-one", Risk: policy.RiskHigh, DefaultAction: policy.ActionRefuse, Summary: "refuses refuse_me"}
+}
+func (r refuseRule) Statement(c *rules.Context, n *rules.Node) {
+	if n.Name() == "refuse_me" {
+		c.Report(n, "refused")
+	}
+}
+func (r refuseRule) Finish(c *rules.Context) {}
+
+func TestCheckKeepsRefusalsBeforeWarnings(t *testing.T) {
+	root := writeFiles(t, map[string]string{"app.conf": "a;\nb;\nc;\nd;\ne;\nrefuse_me;\n"})
+	limits := DefaultLimits
+	limits.MaxFindings = 6
+	in := Input{FS: os.DirFS("/"), Entry: filepath.Join(root, "app.conf"), Context: "http"}
+	report, err := CheckWith(context.Background(), in, &policy.Policy{Version: 1}, []rules.Rule{warnRule{}, refuseRule{}}, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := 0
+	for _, f := range report.Findings {
+		if f.RuleID == "refuse-one" {
+			refused++
+		}
+	}
+	if refused != 1 || len(report.Findings) != 7 || report.FindingsLeftOut != 1 {
+		t.Errorf("the refusal should replace a warning: %+v", report)
+	}
+	if last := report.Findings[len(report.Findings)-1]; last.RuleID != FindingLimitID || !strings.HasPrefix(last.Message, "1 more finding was left out after the first 6, 0 of them refusals,") {
+		t.Errorf("the last finding should say one finding was left out: %+v", last)
+	}
+}
+
+func TestCheckFindingLimitIgnoresDefaultLimits(t *testing.T) {
+	saved := DefaultLimits
+	defer func() { DefaultLimits = saved }()
+	DefaultLimits.MaxFindings = 0
+
+	root := writeFiles(t, map[string]string{"app.conf": "a;\n"})
+	in := Input{FS: os.DirFS("/"), Entry: filepath.Join(root, "app.conf"), Context: "http"}
+	report, err := CheckWith(context.Background(), in, &policy.Policy{Version: 1}, []rules.Rule{warnRule{}}, Limits{MaxFiles: 10, MaxBytes: 100, MaxIncludeDepth: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.Allowed || len(report.Findings) != 1 {
+		t.Errorf("an unset finding limit should not follow a changed DefaultLimits: %+v", report)
 	}
 }

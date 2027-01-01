@@ -57,6 +57,10 @@ func writeText(w io.Writer, r *validator.Report, quiet bool) error {
 	if !r.Allowed {
 		summary = "refused"
 	}
+	if r.FindingsLeftOut > 0 {
+		_, err := fmt.Fprintf(w, "%s (%d findings, %d more left out)\n", summary, len(r.Findings), r.FindingsLeftOut)
+		return err
+	}
 	_, err := fmt.Fprintf(w, "%s (%d findings)\n", summary, len(r.Findings))
 	return err
 }
@@ -123,7 +127,7 @@ func writeJSON(w io.Writer, r *validator.Report) error {
 	}
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")
-	return encoder.Encode(validator.Report{Allowed: r.Allowed, Findings: findings})
+	return encoder.Encode(validator.Report{Allowed: r.Allowed, Findings: findings, FindingsLeftOut: r.FindingsLeftOut})
 }
 
 // writeGitHub writes one workflow command per finding: error for refuse, warning for warn
@@ -134,7 +138,11 @@ func writeGitHub(w io.Writer, r *validator.Report) error {
 			level = "error"
 		}
 		message := escapeGitHubData(fmt.Sprintf("%s (%s)", f.Message, f.DocsURL))
-		if _, err := fmt.Fprintf(w, "::%s file=%s,line=%d,title=%s::%s\n", level, escapeGitHubProperty(f.File), f.Line, escapeGitHubProperty(f.RuleID), message); err != nil {
+		line := ""
+		if f.Line > 0 {
+			line = fmt.Sprintf(",line=%d", f.Line)
+		}
+		if _, err := fmt.Fprintf(w, "::%s file=%s%s,title=%s::%s\n", level, escapeGitHubProperty(f.File), line, escapeGitHubProperty(f.RuleID), message); err != nil {
 			return err
 		}
 	}
@@ -225,6 +233,12 @@ func writeSARIF(w io.Writer, r *validator.Report, catalog []rules.Rule, version 
 		}
 		driver.Rules = append(driver.Rules, sarifRule{ID: meta.ID, ShortDescription: sarifText{meta.Summary}, HelpURI: meta.DocsURL(), Properties: properties})
 	}
+	driver.Rules = append(driver.Rules, sarifRule{
+		ID:               validator.FindingLimitID,
+		ShortDescription: sarifText{"The check found more findings than its limit and left the rest out"},
+		HelpURI:          validator.FindingLimitDocs,
+		Properties:       map[string]string{"risk": string(policy.RiskHigh)},
+	})
 
 	results := []sarifResult{}
 	for _, f := range r.Findings {
