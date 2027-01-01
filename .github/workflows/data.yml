@@ -1,0 +1,86 @@
+---
+name: data
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cves:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: rebuild the CVE table
+        run: |
+          curl -fsSL https://nginx.org/en/security_advisories.html -o "$RUNNER_TEMP/advisories.html"
+          go run ./internal/cves -out data/cves.json < "$RUNNER_TEMP/advisories.html"
+      - name: vet
+        run: go vet ./...
+      - name: format
+        run: test -z "$(gofmt -l .)"
+      - name: test
+        run: go test -count=1 -race ./...
+      - uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8.1.5
+        with:
+          branch: data/cves
+          delete-branch: true
+          add-paths: data/cves.json
+          commit-message: "chore: update the nginx CVE table"
+          title: "chore: update the nginx CVE table"
+          body: "nginx.org's security advisories changed. Close and reopen this pull request to run CI on it."
+
+  distros:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: rebuild the distro table
+        run: bash internal/distros/distros.sh
+      - name: vet
+        run: go vet ./...
+      - name: format
+        run: test -z "$(gofmt -l .)"
+      - name: test
+        run: go test -count=1 -race ./...
+      - name: describe the changes
+        run: |
+          git show HEAD:data/distros.json > "$RUNNER_TEMP/old.json"
+          {
+            echo "The nginx packages of a covered distro changed. Close and reopen this pull request to run CI on it."
+            echo
+            jq -r -n --slurpfile old "$RUNNER_TEMP/old.json" --slurpfile new data/distros.json '
+              ($old[0] | map({key: .name, value: .}) | from_entries) as $o
+              | ($new[0] | map({key: .name, value: .}) | from_entries) as $n
+              | ($o + $n | keys[]) as $k
+              | ($o[$k] // {}) as $a | ($n[$k] // {}) as $b
+              | ($a + $b | keys[]) as $f
+              | select($a[$f] != $b[$f])
+              | "\($k) \($f) changed from \($a[$f] | tojson) to \($b[$f] | tojson)."'
+          } > "$RUNNER_TEMP/body.md"
+      - uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8.1.5
+        with:
+          branch: data/distros
+          delete-branch: true
+          add-paths: data/distros.json
+          commit-message: "chore: update the distro table"
+          title: "chore: update the distro table"
+          body-path: ${{ runner.temp }}/body.md

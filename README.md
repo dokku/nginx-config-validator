@@ -4,7 +4,7 @@ Checks an nginx config, or a fragment of one, against a policy, as a Go SDK and 
 
 It decides whether a config is allowed by the policy. It does not decide whether nginx accepts the config, and it never runs nginx. Configs are parsed with [nginx-config-parser](https://github.com/dokku/nginx-config-parser).
 
-This is early work. It has the path, include and directive rules dokku uses for app configs, and [presets](docs/presets.md) for dokku. The rules that keep configs apart from each other, limit resources and check upstreams and TLS are not written yet.
+This is early work. It has the path, include and directive rules dokku uses for app configs, and [presets](docs/presets.md) for dokku. It also has rules that warn about deprecated directives, modules a distro does not package and nginx security advisories, for the nginx releases the policy names. The rules that keep configs apart from each other, limit resources and check upstreams and TLS are not written yet.
 
 ## Install
 
@@ -96,6 +96,16 @@ rules:
     action: warn
 ```
 
+The `nginx` section names the nginx releases the config is for, which the version-aware rules read:
+
+```yaml
+nginx:
+  min: 1.24.0
+  max: latest
+```
+
+`nginx.distro`, one of `ubuntu-22.04`, `ubuntu-24.04`, `ubuntu-26.04`, `debian-12` and `debian-13`, sets the releases and modules from that distro's packages instead, and may not be set together with `nginx.min`, `nginx.max` or `nginx.modules`.
+
 Each rule has a default action of `refuse`, `warn` or `off`, which `rules.<id>.action` changes. `max_risk` makes every rule above that risk refuse, unless it is `off`. `nginx-config-validator rules --format json` lists the rules with their options.
 
 A rule's options go next to its action:
@@ -139,6 +149,25 @@ go generate ./directives
 ```
 
 Each argument's kind is kept by hand in `directives/argkinds.yaml`, with the C function that reads it. Directives read only by nginx's generic setters, such as `ngx_conf_set_flag_slot`, get their kinds from the table. A test fails when a directive in the tables has no kind.
+
+## Data tables
+
+The version-aware rules read the tables in `data`:
+
+- `data/deprecations.json`, kept by hand: deprecated directives and parameters, each with the nginx release that deprecated it, the release that removed it when known, and a link to nginx's CHANGES file or the nginx commit.
+- `data/distros.json`: the nginx releases and modules each distro packages in its own archives, read from distro images pinned by digest in `internal/distros/distros.sh`. A daily CI job rebuilds it and opens a pull request naming the changed distros and fields. A rebuilt table may not raise a distro's `nginx_min`, which a test holds; raising it is a hand edit. To rebuild it by hand, with docker:
+
+  ```shell
+  bash internal/distros/distros.sh
+  ```
+
+- `data/cves.json`: the advisories on [nginx.org's security advisories page](https://nginx.org/en/security_advisories.html). A daily CI job rebuilds it and opens a pull request when it changes. To rebuild it by hand:
+
+  ```shell
+  curl -sL https://nginx.org/en/security_advisories.html | go run ./internal/cves -out data/cves.json
+  ```
+
+Both jobs run the Go checks before opening a pull request. Pull requests opened by GitHub Actions do not start the CI workflow, so maintainers close and reopen a data pull request to run CI on it.
 
 ## What it does not cover
 

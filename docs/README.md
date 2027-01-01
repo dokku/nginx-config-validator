@@ -25,3 +25,6 @@
 | [alias-prefix-slash-mismatch](rules/alias-prefix-slash-mismatch.md) | high | refuse |
 | [server-name-form](rules/server-name-form.md) | high | refuse |
 | [unix-socket-upstream](rules/unix-socket-upstream.md) | high | refuse |
+| [deprecated-directive](rules/deprecated-directive.md) | low | warn |
+| [module-unavailable](rules/module-unavailable.md) | low | warn |
+| [nginx-version-cve](rules/nginx-version-cve.md) | low | warn |

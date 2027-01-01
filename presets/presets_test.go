@@ -39,3 +39,21 @@ func TestDokkuAppCopiesItsDirectories(t *testing.T) {
 		t.Errorf("an empty log dir should leave paths.log empty, got %v", p.Paths.Log)
 	}
 }
+
+func TestDokkuPresetsTurnOffTheVersionRules(t *testing.T) {
+	presets := map[string]*policy.Policy{
+		"dokku-app":               DokkuApp{}.Policy(),
+		"dokku-openresty-include": DokkuOpenRestyInclude{}.Policy(),
+	}
+	for name, p := range presets {
+		for _, id := range []string{"deprecated-directive", "module-unavailable", "nginx-version-cve"} {
+			rule, ok := rules.Find(id)
+			if !ok {
+				t.Fatalf("%s is not in the catalog", id)
+			}
+			if got := rules.EffectiveAction(rule.Meta(), p); got != policy.ActionOff {
+				t.Errorf("%s: %s is %s, want off", name, id, got)
+			}
+		}
+	}
+}

@@ -1,0 +1,6 @@
+[
+  {"directive": "listen", "parameter": "http2", "deprecated_since": "1.25.1", "replacement": "the http2 directive", "source": "https://nginx.org/en/CHANGES"},
+  {"directive": "aio", "parameter": "sendfile", "deprecated_since": "1.7.11", "removed_since": "1.21.5", "source": "https://nginx.org/en/CHANGES"},
+  {"directive": "http2_idle_timeout", "deprecated_since": "1.19.7", "replacement": "keepalive_timeout", "source": "https://nginx.org/en/CHANGES"},
+  {"directive": "ssl", "deprecated_since": "1.15.0", "source": "https://nginx.org/en/CHANGES"}
+]

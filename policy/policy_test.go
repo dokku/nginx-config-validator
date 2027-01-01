@@ -100,6 +100,8 @@ func TestLoadRefusesInvalidPolicies(t *testing.T) {
 		"bad size":               "version: 1\nlimits:\n  zones_total: 12q\n",
 		"bad time":               "version: 1\nlimits:\n  timeouts: {proxy_read_timeout: {max: soon}}\n",
 		"distro with versions":   "version: 1\nnginx:\n  distro: ubuntu-22.04\n  min: 1.18.0\n",
+		"distro with modules":    "version: 1\nnginx:\n  distro: debian-12\n  modules: [lua]\n",
+		"unknown distro":         "version: 1\nnginx:\n  distro: ubuntu-20.04\n",
 		"bad version":            "version: 1\nnginx:\n  min: one\n",
 		"bad action":             "version: 1\nrules:\n  serve-path: {action: block}\n",
 		"bad CIDR":               "version: 1\nupstreams:\n  allow: [10.0.0.0]\n",
@@ -115,6 +117,14 @@ func TestLoadRefusesInvalidPolicies(t *testing.T) {
 	for name, input := range cases {
 		if _, err := Load(strings.NewReader(input)); err == nil {
 			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestLoadAcceptsEveryDistro(t *testing.T) {
+	for _, name := range []string{"ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04", "debian-12", "debian-13"} {
+		if _, err := Load(strings.NewReader("version: 1\nnginx:\n  distro: " + name + "\n")); err != nil {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

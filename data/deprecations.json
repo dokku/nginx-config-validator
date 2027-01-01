@@ -1,0 +1,137 @@
+[
+  {
+    "directive": "ssl",
+    "deprecated_since": "1.15.0",
+    "removed_since": "1.25.1",
+    "replacement": "the ssl parameter of the listen directive",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "listen",
+    "parameter": "http2",
+    "deprecated_since": "1.25.1",
+    "replacement": "the http2 directive",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "listen",
+    "parameter": "spdy",
+    "deprecated_since": "1.9.5",
+    "removed_since": "1.19.7",
+    "replacement": "the http2 parameter",
+    "source": "https://github.com/nginx/nginx/commit/e82939206dc80a392ecc685013dc98691d9d2f06"
+  },
+  {
+    "directive": "aio",
+    "parameter": "sendfile",
+    "deprecated_since": "1.7.11",
+    "removed_since": "1.21.5",
+    "replacement": "aio on, which nginx uses to pre-load data for sendfile",
+    "source": "https://github.com/nginx/nginx/commit/f0a5ce136d8c0492123b16436467d367ed484d28"
+  },
+  {
+    "directive": "proxy_downstream_buffer",
+    "deprecated_since": "1.9.4",
+    "replacement": "proxy_buffer_size",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "proxy_upstream_buffer",
+    "deprecated_since": "1.9.4",
+    "replacement": "proxy_buffer_size",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "spdy_chunk_size",
+    "deprecated_since": "1.9.5",
+    "replacement": "the http2 directives",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "spdy_headers_comp",
+    "deprecated_since": "1.9.5",
+    "replacement": "the http2 directives",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "spdy_keepalive_timeout",
+    "deprecated_since": "1.9.5",
+    "replacement": "the http2 directives",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "spdy_max_concurrent_streams",
+    "deprecated_since": "1.9.5",
+    "replacement": "the http2 directives",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "spdy_pool_size",
+    "deprecated_since": "1.9.5",
+    "replacement": "the http2 directives",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "spdy_recv_buffer_size",
+    "deprecated_since": "1.9.5",
+    "replacement": "the http2 directives",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "spdy_recv_timeout",
+    "deprecated_since": "1.9.5",
+    "replacement": "the http2 directives",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "spdy_streams_index_size",
+    "deprecated_since": "1.9.5",
+    "replacement": "the http2 directives",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "http2_recv_timeout",
+    "deprecated_since": "1.19.7",
+    "replacement": "client_header_timeout",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "http2_idle_timeout",
+    "deprecated_since": "1.19.7",
+    "replacement": "keepalive_timeout",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "http2_max_requests",
+    "deprecated_since": "1.19.7",
+    "replacement": "keepalive_requests",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "http2_max_field_size",
+    "deprecated_since": "1.19.7",
+    "replacement": "large_client_header_buffers",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "http2_max_header_size",
+    "deprecated_since": "1.19.7",
+    "replacement": "large_client_header_buffers",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "http2_push",
+    "deprecated_since": "1.25.1",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "http2_push_preload",
+    "deprecated_since": "1.25.1",
+    "source": "https://nginx.org/en/CHANGES"
+  },
+  {
+    "directive": "http2_max_concurrent_pushes",
+    "deprecated_since": "1.25.1",
+    "source": "https://nginx.org/en/CHANGES"
+  }
+]

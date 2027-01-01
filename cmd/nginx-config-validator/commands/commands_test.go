@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/dokku/nginx-config-validator/docs"
+	"github.com/dokku/nginx-config-validator/policy"
 	"github.com/dokku/nginx-config-validator/rules"
 )
 
@@ -101,8 +102,12 @@ func TestEveryRuleExplainsWithExamples(t *testing.T) {
 			continue
 		}
 		examples := docsExamples(string(page))
-		if !strings.Contains(examples, "  Refused") || !strings.Contains(examples, "  Allowed") {
-			t.Errorf("%s: the docs page needs a refused and an allowed example under ## Examples", id)
+		flagged := strings.Contains(examples, "  Refused")
+		if rule.Meta().DefaultAction == policy.ActionWarn {
+			flagged = flagged || strings.Contains(examples, "  Warned")
+		}
+		if !flagged || !strings.Contains(examples, "  Allowed") {
+			t.Errorf("%s: the docs page needs a refused (or, for a warn rule, warned) and an allowed example under ## Examples", id)
 		}
 	}
 }

@@ -88,7 +88,11 @@ func (c *Context) Analysis() *analysis.Analysis {
 	if a, ok := c.Data["analysis"].(*analysis.Analysis); ok {
 		return a
 	}
-	a := analysis.New(c.Policy.Nginx.Min)
+	nginxMin := c.Policy.Nginx.Min
+	if c.Policy.Nginx.Distro != "" {
+		nginxMin, _ = NginxRange(c.Policy, c.Tables())
+	}
+	a := analysis.New(nginxMin)
 	if !wholeConfig(c) && !c.Policy.Allow.FragmentCaptures {
 		a.Unseen("the check sees only a fragment, and a map in another config nginx loads into the same block can set the captures inside its requests; set allow.fragment_captures only when every such config is trusted")
 	}
