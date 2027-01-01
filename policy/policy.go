@@ -123,6 +123,15 @@ type Listen struct {
 	Ports       []int    `yaml:"ports,omitempty" json:"ports,omitempty"`
 	Addresses   []string `yaml:"addresses,omitempty" json:"addresses,omitempty"`
 	AllowParams []string `yaml:"allow_params,omitempty" json:"allow_params,omitempty"`
+
+	// TLSPorts are the ports every config nginx loads uses only for TLS. listen-socket-option refuses ssl on other
+	// ports, since ssl applies to every server on the same address and port
+	TLSPorts []int `yaml:"tls_ports,omitempty" json:"tls_ports,omitempty"`
+
+	// H2CPorts are the plain ports every config nginx loads uses only for HTTP/2, such as gRPC ports.
+	// listen-socket-option refuses the http2 parameter on ports outside them and TLSPorts, since before nginx 1.25.1
+	// it makes the port accept only HTTP/2 for every server on it
+	H2CPorts []int `yaml:"h2c_ports,omitempty" json:"h2c_ports,omitempty"`
 }
 
 // Names is the prefix for names shared across configs
@@ -296,6 +305,16 @@ func (p *Policy) Validate() error {
 		for _, port := range p.Listen.Ports {
 			if port < 1 || port > 65535 {
 				add("listen.ports entries must be between 1 and 65535, got %d", port)
+			}
+		}
+		for _, port := range p.Listen.TLSPorts {
+			if port < 1 || port > 65535 {
+				add("listen.tls_ports entries must be between 1 and 65535, got %d", port)
+			}
+		}
+		for _, port := range p.Listen.H2CPorts {
+			if port < 1 || port > 65535 {
+				add("listen.h2c_ports entries must be between 1 and 65535, got %d", port)
 			}
 		}
 		for _, address := range p.Listen.Addresses {

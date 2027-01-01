@@ -41,6 +41,9 @@ type DokkuApp struct {
 	// ReservedAllowed are the upstream names dokku renders for this app. The config may refer to them, and declare each
 	// as an upstream block with a zone of the same name, but not as any other zone
 	ReservedAllowed []string
+
+	// Sockets are the names, addresses and ports the config shares with the other apps' configs
+	Sockets
 }
 
 // Policy returns the dokku-app policy: an app's nginx.conf, checked against the host's filesystem
@@ -70,9 +73,11 @@ func (d DokkuApp) Policy() *policy.Policy {
 			"module-unavailable":       {Action: policy.ActionOff},
 			"nginx-version-cve":        {Action: policy.ActionOff},
 			"inherited-http-directive": {Action: policy.ActionRefuse},
+			"listen-socket-option":     {Action: policy.ActionRefuse},
 		},
 	}
 	reserve(p, d.ReservedPrefixes, d.ReservedAllowed)
+	d.Sockets.apply(p)
 	return p
 }
 
@@ -99,6 +104,9 @@ type DokkuOpenRestyInclude struct {
 	// ReservedAllowed are the upstream names dokku renders for this app. The config may refer to them, and declare each
 	// as an upstream block with a zone of the same name, but not as any other zone
 	ReservedAllowed []string
+
+	// Sockets are the names, addresses and ports the config shares with the other apps' configs
+	Sockets
 }
 
 // Policy returns the dokku-openresty-include policy: an include file for the OpenResty proxy, whose paths exist
@@ -125,10 +133,64 @@ func (d DokkuOpenRestyInclude) Policy() *policy.Policy {
 			"module-unavailable":          {Action: policy.ActionOff},
 			"nginx-version-cve":           {Action: policy.ActionOff},
 			"inherited-http-directive":    {Action: policy.ActionRefuse},
+			"listen-socket-option":        {Action: policy.ActionRefuse},
 		},
 	}
 	reserve(p, d.ReservedPrefixes, d.ReservedAllowed)
+	d.Sockets.apply(p)
 	return p
+}
+
+// Sockets holds what dokku knows about the names, addresses and ports every app's config shares, since nginx loads
+// them all into one http block
+type Sockets struct {
+	// RestrictServerNames limits server_name to ServerNames, so an app with no names may use none
+	RestrictServerNames bool
+
+	// ServerNames are the server_name values the config may use: the app's domains, its redirect sources, and the
+	// global domain when the app's own domains are disabled
+	ServerNames []string
+
+	// RestrictListen limits listen to ListenAddresses, ListenPorts, TLSPorts and H2CPorts
+	RestrictListen bool
+
+	// ListenAddresses are the addresses listen may name, such as dokku's bind addresses. With none, listen may only
+	// use the wildcard addresses
+	ListenAddresses []string
+
+	// ListenPorts are the ports listen may use. With none, any port
+	ListenPorts []int
+
+	// TLSPorts are the ports every app uses only for TLS, such as the https and grpcs ports, the only ports listen may
+	// use ssl on
+	TLSPorts []int
+
+	// H2CPorts are the plain ports every app uses only for HTTP/2, such as the grpc ports, where listen may also use
+	// http2
+	H2CPorts []int
+
+	// AllowDefaultServer lets listen use default_server
+	AllowDefaultServer bool
+}
+
+// apply fills in the domains and listen sections of a policy and the default_server option of listen-socket-option
+func (s Sockets) apply(p *policy.Policy) {
+	if s.RestrictServerNames {
+		p.Domains = &policy.Domains{Allow: append([]string{}, s.ServerNames...)}
+	}
+	if s.RestrictListen {
+		p.Listen = &policy.Listen{
+			Addresses: append([]string{}, s.ListenAddresses...),
+			Ports:     append([]int{}, s.ListenPorts...),
+			TLSPorts:  append([]int{}, s.TLSPorts...),
+			H2CPorts:  append([]int{}, s.H2CPorts...),
+		}
+	}
+	if s.AllowDefaultServer {
+		rule := p.Rules["listen-socket-option"]
+		rule.Options = map[string]any{"default_server": "allow"}
+		p.Rules["listen-socket-option"] = rule
+	}
 }
 
 // reserve turns on the reserved-name rule with the given prefixes and allowed names, and leaves the policy as it is

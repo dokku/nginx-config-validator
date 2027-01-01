@@ -17,12 +17,28 @@ Presets are complete policies built in Go, for callers whose directories are onl
 | `AllowFragmentCaptures` | `allow.fragment_captures`: set it only when every other config nginx loads into the http block is trusted |
 | `ReservedPrefixes` | `rules.reserved-name.prefixes`: upstream and shared memory zone name prefixes the file may not declare or refer to. When it is empty, `reserved-name` is left as it is and finds nothing |
 | `ReservedAllowed` | `rules.reserved-name.allowed`: the upstream names rendered for the app. The file may refer to them, and declare each as an upstream block with a zone of the same name |
+| `Sockets` | The names, addresses and ports every app shares, since nginx loads all of their files into one `http` block. See below |
 
-Paths are resolved through symlinks. `serve-path` and `cache-path` use `mode: paths`, `read-path` uses `mode: caller-readable`, `include-not-allowed`, `autoindex-not-allowed` and the version-aware rules (`deprecated-directive`, `module-unavailable` and `nginx-version-cve`) are off, and `inherited-http-directive` refuses directives at the top level of the file that every other app's servers would inherit.
+Paths are resolved through symlinks. `serve-path` and `cache-path` use `mode: paths`, `read-path` uses `mode: caller-readable`, `include-not-allowed`, `autoindex-not-allowed` and the version-aware rules (`deprecated-directive`, `module-unavailable` and `nginx-version-cve`) are off, `inherited-http-directive` refuses directives at the top level of the file that every other app's servers would inherit, and `listen-socket-option` refuses `listen` parameters that apply to every server on the same address and port, such as `proxy_protocol`, `backlog=` and `reuseport`.
+
+### Sockets
+
+`presets.Sockets` holds what both dokku presets need to keep one app's file from reaching other apps' servers. `listen-socket-option` always refuses `listen` parameters that apply to every server on the same address and port, `default_server` unless `AllowDefaultServer` is set, `ssl on`, unix sockets and host name addresses.
+
+| Field | Used for |
+|---|---|
+| `RestrictServerNames` | Turns on `server-name-not-allowed` with `domains.allow` set to `ServerNames`. Without it, `server_name` is not checked |
+| `ServerNames` | The `server_name` values the file may use. It must hold every name dokku renders for the app: its domains, its redirect sources, and the global domain when the app's own domains are disabled. With `RestrictServerNames` and no names, the file may use no `server_name`, as dokku renders none for an app without domains |
+| `RestrictListen` | Adds a `listen` section made of the four lists below. Without it, addresses, ports, `ssl` and `http2` are not checked |
+| `ListenAddresses` | `listen.addresses`: the addresses `listen` may name, such as dokku's bind addresses. With none, only the wildcard addresses |
+| `ListenPorts` | `listen.ports`: the ports `listen` may use. With none, any port |
+| `TLSPorts` | `listen.tls_ports`: the ports every app uses only for TLS, the only ports `listen` may use `ssl` on. It must hold every https and grpcs port |
+| `H2CPorts` | `listen.h2c_ports`: the plain ports every app uses only for HTTP/2, where `listen` may also use `http2`, such as the grpc ports dokku renders `listen PORT http2;` for |
+| `AllowDefaultServer` | Lets `listen` use `default_server` |
 
 ## dokku-openresty-include
 
-`presets.DokkuOpenRestyInclude{...}.Policy()` checks an include file for the OpenResty proxy. Pass `Context: "server"` or `"location"`, the blocks dokku places include files in, and, when `AllowFragmentCaptures` is set, pass the app's other include files for the same block as `CaptureContext`, since their regexes set captures for this one. It has `AllowScripting`, `AllowVariablePaths`, `AllowFragmentCaptures`, `ReservedPrefixes` and `ReservedAllowed` like `dokku-app`, and captures are refused in paths unless `AllowFragmentCaptures` is set.
+`presets.DokkuOpenRestyInclude{...}.Policy()` checks an include file for the OpenResty proxy. Pass `Context: "server"` or `"location"`, the blocks dokku places include files in, and, when `AllowFragmentCaptures` is set, pass the app's other include files for the same block as `CaptureContext`, since their regexes set captures for this one. It has `AllowScripting`, `AllowVariablePaths`, `AllowFragmentCaptures`, `ReservedPrefixes`, `ReservedAllowed` and `Sockets` like `dokku-app`, and refuses the same `listen` parameters, and captures are refused in paths unless `AllowFragmentCaptures` is set.
 
 Paths exist inside the proxy's container, so they are compared as text. Logs may only go to `/var/log/nginx`, and captures may not be used in log paths. `include` and `autoindex` are refused. `serve-path`, `read-path` and `cache-path` use `mode: deny`, so `root`, `alias`, `*_store` with any value but `off`, certificates, cache paths and the file paths `serve-path` checks are refused, and `include-arguments`, `include-path`, `alias-prefix-slash-mismatch` and the version-aware rules are off. `inherited-http-directive` is on, though it only finds something in a file checked with `Context: "http"`.
 
@@ -41,6 +57,8 @@ These presets replace the checks in dokku's `nginx-vhosts` and `openresty-vhosts
 - Regex captures are refused in paths, since maps in other apps' configs can set them, unless `AllowFragmentCaptures` is set.
 - `resolver` addresses on unix sockets are refused.
 - An include cycle is refused.
+- `listen` parameters that apply to every server on the same address and port are refused: `proxy_protocol`, `bind`, `backlog=`, `rcvbuf=`, `sndbuf=`, `deferred`, `reuseport`, `fastopen=`, `so_keepalive=`, `ipv6only=`, `accept_filter=`, `setfib=` and `multipath`, and so are `default_server`, `ssl on`, `listen` on a unix socket and a host name as the listen address. With `Sockets.RestrictListen`, so are addresses, ports and the `ssl` and `http2` parameters outside the lists it holds. See [listen-socket-option](rules/listen-socket-option.md).
+- With `Sockets.RestrictServerNames`, a `server_name` outside `Sockets.ServerNames` is refused, since nginx gives a name two servers share to the one it loaded first. See [server-name-not-allowed](rules/server-name-not-allowed.md).
 - A `root` that requests with a uri not starting with `/` can reach, at the server level or in a regex or named location, must have its parent in a serve directory, so `root` naming a storage mount itself is refused there. The same goes for an `alias` without a trailing `/` in an exact, regex or named location outside a prefix location starting with `/`. See [serve-path](rules/serve-path.md).
 - In `dokku-app`, directives at the top level of the file that server and location blocks inherit, such as `deny`, `auth_basic` and `resolver`, and directives outside the directive tables other than `server`, `upstream`, `include` and the http-only `geoip2`, are refused, since every other app's servers in the same `http` block would inherit them.
 
