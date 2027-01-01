@@ -2,6 +2,7 @@ package rules
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 
 	nginxconfig "github.com/dokku/nginx-config-parser"
@@ -112,6 +113,31 @@ func TestBlockPath(t *testing.T) {
 	}
 	if leaf.Enclosing("server") != server {
 		t.Error("Enclosing should find the server block through the include")
+	}
+}
+
+func TestNewNodeKeepsItsBlockPath(t *testing.T) {
+	server := NewNode(statement("server"), nil, false, false)
+	include := NewNode(statement("include"), server, false, false)
+	location := NewNode(statement("location"), include, false, false)
+	leaf := NewNode(statement("root"), location, false, false)
+
+	include.Parent = nil
+	location.Parent = nil
+	leaf.Parent = nil
+
+	c := &Context{Config: &Config{Root: []string{"http"}}}
+	if got := Parent(c, leaf); got != "location" {
+		t.Errorf("Parent = %q, want the location block worked out when the node was made", got)
+	}
+	if got := strings.Join(leaf.BlockPath([]string{"http"}), "/"); got != "http/server/location" {
+		t.Errorf("BlockPath = %q, want the blocks worked out when the node was made", got)
+	}
+	if got := leaf.Depth(); got != 2 {
+		t.Errorf("Depth = %d, want 2", got)
+	}
+	if got := Parent(c, server); got != "http" {
+		t.Errorf("Parent of a top level node = %q, want the input context", got)
 	}
 }
 

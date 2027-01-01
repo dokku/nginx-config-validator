@@ -44,11 +44,14 @@ var uriKinds = map[directives.Kind]bool{
 
 // Parent returns the name of the block a node sits in, or the input context's innermost block at the top level
 func Parent(c *Context, n *Node) string {
-	path := n.BlockPath(c.Config.Root)
-	if len(path) == 0 {
+	if block := n.enclosingBlock(); block != nil {
+		return block.Name()
+	}
+	root := c.Config.Root
+	if len(root) == 0 {
 		return ""
 	}
-	return path[len(path)-1]
+	return root[len(root)-1]
 }
 
 // Args returns a node's arguments with their kinds

@@ -21,6 +21,7 @@ type Limits struct {
 	MaxFiles        int
 	MaxBytes        int64
 	MaxIncludeDepth int
+	MaxBlockDepth   int
 }
 
 // contextCheckInterval is how many statements a rule sees between checks of the context, so a cancelled or timed out
@@ -28,7 +29,7 @@ type Limits struct {
 const contextCheckInterval = 256
 
 // DefaultLimits are the limits Check uses
-var DefaultLimits = Limits{MaxFiles: 1000, MaxBytes: 16 << 20, MaxIncludeDepth: 10}
+var DefaultLimits = Limits{MaxFiles: 1000, MaxBytes: 16 << 20, MaxIncludeDepth: 10, MaxBlockDepth: 64}
 
 // Contexts are the values Input.Context accepts
 var Contexts = []string{"main", "http", "server", "location", "stream", "stream.server"}
@@ -314,10 +315,13 @@ func (l *loader) load(file string, parent *rules.Node, captureOnly bool, depth i
 func (l *loader) nodes(statements []*nginxconfig.Statement, parent *rules.Node, inValue bool, captureOnly bool, depth int, stack map[string]bool) ([]*rules.Node, error) {
 	nodes := make([]*rules.Node, 0, len(statements))
 	for _, statement := range statements {
-		n := &rules.Node{Statement: statement, Parent: parent, InValueBlock: inValue, CaptureContextOnly: captureOnly}
+		n := rules.NewNode(statement, parent, inValue, captureOnly)
 		nodes = append(nodes, n)
 
 		if statement.IsBlock {
+			if n.Depth()+1 > l.limits.MaxBlockDepth {
+				return nil, fmt.Errorf("blocks are nested more than %d deep at %s:%d", l.limits.MaxBlockDepth, statement.File, statement.Line)
+			}
 			childInValue := inValue || nginxconfig.IsValueBlock(statement.Name())
 			children, err := l.nodes(statement.Block, n, childInValue, captureOnly, depth, stack)
 			if err != nil {
