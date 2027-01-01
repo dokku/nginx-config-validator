@@ -169,20 +169,26 @@ func hasRule(report *Report, id string) bool {
 	return false
 }
 
+// dokkuTemplates are dokku's default template rendered for one app: in resolver mode, and with listener addresses, a
+// route upstream and a grpc server
+var dokkuTemplates = []string{"testdata/dokku-default.conf", "testdata/dokku-default-routes.conf"}
+
 func TestDokkuDefaultTemplate(t *testing.T) {
 	e := newDokkuEnv(t)
-	template, err := os.ReadFile("testdata/dokku-default.conf")
-	if err != nil {
-		t.Fatal(err)
-	}
 	e.write(t, "{base}/home/app/tls/server.crt", "crt")
 	e.write(t, "{base}/home/app/tls/server.key", "key")
 	e.write(t, "{confd}/extra.conf", "add_header X-Extra 1;\n")
-	config := strings.ReplaceAll(string(template), "/fixture", "{base}")
-	for _, variablePaths := range []bool{false, true} {
-		report, err := e.check(t, e.app(variablePaths, false), "http", config)
-		if err != nil || !report.Allowed {
-			t.Fatalf("expected the default template to pass with variable_paths %v: %v %s", variablePaths, err, describe(report))
+	for _, fixture := range dokkuTemplates {
+		template, err := os.ReadFile(fixture)
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := strings.ReplaceAll(string(template), "/fixture", "{base}")
+		for _, variablePaths := range []bool{false, true} {
+			report, err := e.check(t, e.app(variablePaths, false), "http", config)
+			if err != nil || !report.Allowed {
+				t.Fatalf("expected %s to pass with variable_paths %v: %v %s", fixture, variablePaths, err, describe(report))
+			}
 		}
 	}
 }
