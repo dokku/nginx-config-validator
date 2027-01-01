@@ -17,9 +17,9 @@ import (
 	"github.com/dokku/nginx-config-validator/rules"
 )
 
-// Limits bound how much a check reads. A field that is zero or less uses the value from DefaultLimits, so a caller that
-// sets only some fields keeps the defaults for the rest. MaxFindings is how many findings a report keeps; zero or less
-// uses 1000.
+// Limits bound how much a check reads. A field that is zero or less uses its default, the value DefaultLimits starts
+// with, whatever DefaultLimits holds now, so a caller that sets only some fields keeps the defaults for the rest.
+// MaxFindings is how many findings a report keeps.
 type Limits struct {
 	MaxFindings     int
 	MaxFiles        int
@@ -28,19 +28,19 @@ type Limits struct {
 	MaxBlockDepth   int
 }
 
-// withDefaults returns the limits with every field that is zero or less set from DefaultLimits
+// withDefaults returns the limits with every field that is zero or less set to its default
 func (l Limits) withDefaults() Limits {
 	if l.MaxFiles <= 0 {
-		l.MaxFiles = DefaultLimits.MaxFiles
+		l.MaxFiles = defaultMaxFiles
 	}
 	if l.MaxBytes <= 0 {
-		l.MaxBytes = DefaultLimits.MaxBytes
+		l.MaxBytes = defaultMaxBytes
 	}
 	if l.MaxIncludeDepth <= 0 {
-		l.MaxIncludeDepth = DefaultLimits.MaxIncludeDepth
+		l.MaxIncludeDepth = defaultMaxIncludeDepth
 	}
 	if l.MaxBlockDepth <= 0 {
-		l.MaxBlockDepth = DefaultLimits.MaxBlockDepth
+		l.MaxBlockDepth = defaultMaxBlockDepth
 	}
 	return l
 }
@@ -50,13 +50,25 @@ func (l Limits) withDefaults() Limits {
 const contextCheckInterval = 256
 
 // DefaultLimits are the limits Check uses
-var DefaultLimits = Limits{MaxFiles: 1000, MaxBytes: 16 << 20, MaxIncludeDepth: 10, MaxBlockDepth: 64, MaxFindings: defaultMaxFindings}
+var DefaultLimits = Limits{
+	MaxFiles:        defaultMaxFiles,
+	MaxBytes:        defaultMaxBytes,
+	MaxIncludeDepth: defaultMaxIncludeDepth,
+	MaxBlockDepth:   defaultMaxBlockDepth,
+	MaxFindings:     defaultMaxFindings,
+}
 
 // Contexts are the values Input.Context accepts
 var Contexts = []string{"main", "http", "server", "location", "stream", "stream.server"}
 
-// defaultMaxFindings is the finding limit when Limits.MaxFindings is zero or less, whatever DefaultLimits holds
-const defaultMaxFindings = 1000
+// default* are the limits a Limits field that is zero or less uses, whatever DefaultLimits holds
+const (
+	defaultMaxFiles        = 1000
+	defaultMaxBytes        = 16 << 20
+	defaultMaxIncludeDepth = 10
+	defaultMaxBlockDepth   = 64
+	defaultMaxFindings     = 1000
+)
 
 // FindingLimitID is the rule ID of the last finding of a report that reached Limits.MaxFindings
 const FindingLimitID = "max-findings"
@@ -285,7 +297,7 @@ func subscriptions(meta rules.Meta) map[string]bool {
 	return set
 }
 
-// leftOutMessage says how many findings, and how many refusals among them, a check left out
+// leftOutMessage says how many findings a check left out, how many refusals among them, and how many it kept
 func leftOutMessage(dropped int, refusals int, kept int) string {
 	findings := fmt.Sprintf("%d more findings were", dropped)
 	if dropped == 1 {
@@ -295,7 +307,7 @@ func leftOutMessage(dropped int, refusals int, kept int) string {
 	if refusals == 1 {
 		refused = "1 of them a refusal"
 	}
-	return fmt.Sprintf("%s left out after the first %d, %s, so the config is not allowed; refusals are kept before warnings", findings, kept, refused)
+	return fmt.Sprintf("%s left out, %s, and %d were kept, so the config is not allowed; refusals are kept before warnings", findings, refused, kept)
 }
 
 // validateInput checks the input's fields

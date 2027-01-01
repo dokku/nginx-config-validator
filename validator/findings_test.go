@@ -30,7 +30,7 @@ func TestCheckLimitsFindings(t *testing.T) {
 		t.Fatalf("got %d findings, want %d and one saying how many were left out", len(report.Findings), DefaultLimits.MaxFindings)
 	}
 	last := report.Findings[len(report.Findings)-1]
-	if last.RuleID != FindingLimitID || last.Action != policy.ActionRefuse || !strings.HasPrefix(last.Message, "2000 more findings were left out after the first 1000, 2000 of them refusals,") {
+	if last.RuleID != FindingLimitID || last.Action != policy.ActionRefuse || !strings.HasPrefix(last.Message, "2000 more findings were left out, 2000 of them refusals, and 1000 were kept,") {
 		t.Errorf("the last finding should say how many were left out: %+v", last)
 	}
 
@@ -116,7 +116,7 @@ func (r refuseRule) Statement(c *rules.Context, n *rules.Node) {
 func (r refuseRule) Finish(c *rules.Context) {}
 
 func TestCheckKeepsRefusalsBeforeWarnings(t *testing.T) {
-	root := writeFiles(t, map[string]string{"app.conf": "a;\nb;\nc;\nd;\ne;\nrefuse_me;\n"})
+	root := writeFiles(t, map[string]string{"app.conf": "a;\nb;\nc;\nd;\ne;\nrefuse_me;\n", "many.conf": strings.Repeat("refuse_me;\n", 5) + "a;\n"})
 	limits := DefaultLimits
 	limits.MaxFindings = 6
 	in := Input{FS: os.DirFS("/"), Entry: filepath.Join(root, "app.conf"), Context: "http"}
@@ -133,23 +133,36 @@ func TestCheckKeepsRefusalsBeforeWarnings(t *testing.T) {
 	if refused != 1 || len(report.Findings) != 7 || report.FindingsLeftOut != 1 {
 		t.Errorf("the refusal should replace a warning: %+v", report)
 	}
-	if last := report.Findings[len(report.Findings)-1]; last.RuleID != FindingLimitID || !strings.HasPrefix(last.Message, "1 more finding was left out after the first 6, 0 of them refusals,") {
+	if last := report.Findings[len(report.Findings)-1]; last.RuleID != FindingLimitID || !strings.HasPrefix(last.Message, "1 more finding was left out, 0 of them refusals, and 6 were kept,") {
 		t.Errorf("the last finding should say one finding was left out: %+v", last)
 	}
-}
 
-func TestCheckFindingLimitIgnoresDefaultLimits(t *testing.T) {
-	saved := DefaultLimits
-	defer func() { DefaultLimits = saved }()
-	DefaultLimits.MaxFindings = 0
-
-	root := writeFiles(t, map[string]string{"app.conf": "a;\n"})
-	in := Input{FS: os.DirFS("/"), Entry: filepath.Join(root, "app.conf"), Context: "http"}
-	report, err := CheckWith(context.Background(), in, &policy.Policy{Version: 1}, []rules.Rule{warnRule{}}, Limits{MaxFiles: 10, MaxBytes: 100, MaxIncludeDepth: 1})
+	in.Entry = filepath.Join(root, "many.conf")
+	report, err = CheckWith(context.Background(), in, &policy.Policy{Version: 1}, []rules.Rule{warnRule{}, refuseRule{}}, limits)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !report.Allowed || len(report.Findings) != 1 {
-		t.Errorf("an unset finding limit should not follow a changed DefaultLimits: %+v", report)
+	counts := map[string]int{}
+	for _, f := range report.Findings {
+		counts[f.RuleID]++
+	}
+	if counts["refuse-one"] != 5 || counts["warn-all"] != 1 || report.FindingsLeftOut != 5 {
+		t.Errorf("each refusal should replace a different warning, want 5 refusals and 1 warning: %v %+v", counts, report)
+	}
+}
+
+func TestCheckUnsetLimitsIgnoreDefaultLimits(t *testing.T) {
+	saved := DefaultLimits
+	defer func() { DefaultLimits = saved }()
+	DefaultLimits = Limits{}
+
+	root := writeFiles(t, map[string]string{"app.conf": "location / {\n  include inc.conf;\n}\n", "inc.conf": "a;\n"})
+	in := Input{FS: os.DirFS("/"), Entry: filepath.Join(root, "app.conf"), Context: "server", ConfRoot: root}
+	report, err := CheckWith(context.Background(), in, &policy.Policy{Version: 1}, []rules.Rule{warnRule{}}, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.Allowed || len(report.Findings) != 3 {
+		t.Errorf("unset limits should not follow a changed DefaultLimits: %+v", report)
 	}
 }
