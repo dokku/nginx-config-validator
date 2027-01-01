@@ -104,6 +104,38 @@ func (r rootFS) OpenRegular(name string) (fs.File, error) {
 	return regularFile{File: f, name: path.Base(name), dir: r.dir}, nil
 }
 
+// readDirReal lists a directory and returns the path it was listed at, with every symlink followed, as an absolute path
+// from the root of the filesystem, or an error wrapping errors.ErrUnsupported where the system cannot tell it. When
+// what was found is not a directory, the path is returned with the error.
+func (r rootFS) readDirReal(name string) ([]fs.DirEntry, string, error) {
+	if r.err != nil {
+		return nil, "", &fs.PathError{Op: "readdir", Path: name, Err: r.err}
+	}
+	if !fs.ValidPath(name) {
+		return nil, "", &fs.PathError{Op: "readdir", Path: name, Err: fs.ErrInvalid}
+	}
+	entries, real, err := readDirAt(filepath.Join(r.dir, filepath.FromSlash(name)))
+	if real == "" {
+		if err == nil {
+			err = errors.New("no path was found")
+		}
+		return nil, "", &fs.PathError{Op: "readdir", Path: name, Err: err}
+	}
+	rooted, rerr := rootPath(r.dir, real)
+	if rerr != nil {
+		return nil, "", rerr
+	}
+	if err != nil {
+		return nil, rooted, &fs.PathError{Op: "readdir", Path: name, Err: err}
+	}
+	return entries, rooted, nil
+}
+
+// ReportsRealPaths returns whether files opened through OpenRegular tell the paths they were found at
+func (r rootFS) ReportsRealPaths() bool {
+	return r.err == nil && reportsOpenPaths
+}
+
 // regularFile is a file rootFS.OpenRegular opened, named as the caller named it
 type regularFile struct {
 	*os.File

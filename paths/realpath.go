@@ -31,3 +31,9 @@ func (e *FoundError) Error() string {
 func (e *FoundError) Unwrap() error {
 	return e.Err
 }
+
+// RealPathReporter is implemented by filesystems that may tell the paths files were found at, through RealPather and
+// FoundError. ReportsRealPaths returns whether this one does.
+type RealPathReporter interface {
+	ReportsRealPaths() bool
+}

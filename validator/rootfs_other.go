@@ -46,3 +46,11 @@ func openRegular(path string) (*os.File, error) {
 func openPath(f *os.File) (string, error) {
 	return "", errNoOpenPath
 }
+
+// reportsOpenPaths is whether openPath can tell the path of an open file on this system
+const reportsOpenPaths = false
+
+// readDirAt cannot tell the path of a listed directory on this system
+func readDirAt(path string) ([]fs.DirEntry, string, error) {
+	return nil, "", errNoOpenPath
+}

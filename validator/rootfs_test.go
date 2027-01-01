@@ -90,7 +90,7 @@ func TestGlobFSRefusesDirectories(t *testing.T) {
 	root := writeFiles(t, map[string]string{"conf.d/a.conf": "x;\n"})
 	rel := strings.TrimPrefix(root, "/")
 	for _, fsys := range []fs.FS{os.DirFS("/"), RootFS("/")} {
-		g := globFS{fsys}
+		g := &globFS{fsys: fsys, seen: new(int), max: 1000}
 		if _, err := g.Open(rel + "/conf.d"); err == nil {
 			t.Errorf("%T: globFS should not open a directory", fsys)
 		}

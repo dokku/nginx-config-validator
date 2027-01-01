@@ -71,6 +71,12 @@ func (o *Overlay) OpenRegular(name string) (fs.File, error) {
 	return paths.OpenRegular(o.base, name)
 }
 
+// ReportsRealPaths returns whether the base filesystem tells the paths files were found at
+func (o *Overlay) ReportsRealPaths() bool {
+	reporter, ok := o.base.(paths.RealPathReporter)
+	return ok && reporter.ReportsRealPaths()
+}
+
 // Stat describes a file, as a regular file of the editor's text's size when it is open
 func (o *Overlay) Stat(name string) (fs.FileInfo, error) {
 	if !fs.ValidPath(name) {
