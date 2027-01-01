@@ -40,9 +40,13 @@ Exit codes:
 | 0 | Allowed |
 | 1 | Refused by the policy, or an unexpected error |
 | 2 | Invalid flags or arguments |
-| 3 | The check could not finish: an invalid policy, an unreadable file, a parse error or a limit reached |
+| 3 | The check could not finish: an invalid policy, an unreadable file, a parse error or a file, byte or depth limit reached |
 
 Every code other than 0 means the config is not allowed. To tell a refusal from an unexpected error, use `--format json`, whose output has an `allowed` field and is only printed when the check finished.
+
+## Reports
+
+A report keeps at most 1000 findings, `Limits.MaxFindings` in the SDK. When a check finds more, refusals are kept before warnings, the rest are counted but left out, and the config is not allowed. The last finding then has the rule ID `max-findings` and says how many findings and how many refusals were left out, after the other findings, which are sorted by file and line. JSON output adds a `findings_left_out` count, and `check` exits 1, as for any refusal.
 
 ## SDK
 

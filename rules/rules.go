@@ -234,6 +234,15 @@ type Context struct {
 	// Data is shared state rules compute once, keyed by name
 	Data map[string]any
 
+	// maxFindings is how many findings are kept once limited is set; dropped counts the findings left out, and
+	// replaceable are the indexes of kept findings that do not refuse, which a refusal replaces once the limit is reached
+	maxFindings int
+	limited     bool
+	dropped     int
+	// droppedRefusals counts the refusals left out, once every kept finding refuses
+	droppedRefusals int
+	replaceable     []int
+
 	rule     Rule
 	action   policy.Action
 	findings []Finding
@@ -262,8 +271,17 @@ func (c *Context) Report(n *Node, format string, args ...any) {
 
 // ReportAt records a finding for the current rule at a file and line
 func (c *Context) ReportAt(file string, line int, format string, args ...any) {
+	refuses := c.action == policy.ActionRefuse
+	full := c.limited && len(c.findings) >= c.maxFindings
+	if full && (!refuses || len(c.replaceable) == 0) {
+		c.dropped++
+		if refuses {
+			c.droppedRefusals++
+		}
+		return
+	}
 	meta := c.rule.Meta()
-	c.findings = append(c.findings, Finding{
+	finding := Finding{
 		RuleID:  meta.ID,
 		Risk:    meta.Risk,
 		Action:  c.action,
@@ -271,7 +289,18 @@ func (c *Context) ReportAt(file string, line int, format string, args ...any) {
 		File:    file,
 		Line:    line,
 		DocsURL: meta.DocsURL(),
-	})
+	}
+	if full {
+		c.dropped++
+		last := len(c.replaceable) - 1
+		c.findings[c.replaceable[last]] = finding
+		c.replaceable = c.replaceable[:last]
+		return
+	}
+	if !refuses {
+		c.replaceable = append(c.replaceable, len(c.findings))
+	}
+	c.findings = append(c.findings, finding)
 }
 
 // Fail stops the check with an error, which callers treat as not allowed. The first error is kept.
@@ -333,6 +362,23 @@ func (c *Context) Findings() []Finding {
 		return a.RuleID < b.RuleID
 	})
 	return findings
+}
+
+// LimitFindings sets how many findings the check keeps. Once that many are kept, a refusal replaces the latest kept
+// finding that does not refuse, and every other finding is counted, not kept, so refusals are kept before warnings.
+func (c *Context) LimitFindings(max int) {
+	c.maxFindings = max
+	c.limited = true
+}
+
+// DroppedFindings returns how many findings were left out because the check reached its limit
+func (c *Context) DroppedFindings() int {
+	return c.dropped
+}
+
+// DroppedRefusals returns how many of the findings left out were refusals
+func (c *Context) DroppedRefusals() int {
+	return c.droppedRefusals
 }
 
 // EffectiveAction returns a rule's action under a policy: the policy's setting or the rule's default, forced to

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"strings"
 
 	nginxconfig "github.com/dokku/nginx-config-parser"
@@ -16,28 +17,30 @@ import (
 	"github.com/dokku/nginx-config-validator/rules"
 )
 
-// Limits bound how much a check reads. A field that is zero or less uses the value from DefaultLimits, so a caller that
-// sets only some fields keeps the defaults for the rest.
+// Limits bound how much a check reads. A field that is zero or less uses its default, the value DefaultLimits starts
+// with, whatever DefaultLimits holds now, so a caller that sets only some fields keeps the defaults for the rest.
+// MaxFindings is how many findings a report keeps.
 type Limits struct {
+	MaxFindings     int
 	MaxFiles        int
 	MaxBytes        int64
 	MaxIncludeDepth int
 	MaxBlockDepth   int
 }
 
-// withDefaults returns the limits with every field that is zero or less set from DefaultLimits
+// withDefaults returns the limits with every field that is zero or less set to its default
 func (l Limits) withDefaults() Limits {
 	if l.MaxFiles <= 0 {
-		l.MaxFiles = DefaultLimits.MaxFiles
+		l.MaxFiles = defaultMaxFiles
 	}
 	if l.MaxBytes <= 0 {
-		l.MaxBytes = DefaultLimits.MaxBytes
+		l.MaxBytes = defaultMaxBytes
 	}
 	if l.MaxIncludeDepth <= 0 {
-		l.MaxIncludeDepth = DefaultLimits.MaxIncludeDepth
+		l.MaxIncludeDepth = defaultMaxIncludeDepth
 	}
 	if l.MaxBlockDepth <= 0 {
-		l.MaxBlockDepth = DefaultLimits.MaxBlockDepth
+		l.MaxBlockDepth = defaultMaxBlockDepth
 	}
 	return l
 }
@@ -47,10 +50,31 @@ func (l Limits) withDefaults() Limits {
 const contextCheckInterval = 256
 
 // DefaultLimits are the limits Check uses
-var DefaultLimits = Limits{MaxFiles: 1000, MaxBytes: 16 << 20, MaxIncludeDepth: 10, MaxBlockDepth: 64}
+var DefaultLimits = Limits{
+	MaxFiles:        defaultMaxFiles,
+	MaxBytes:        defaultMaxBytes,
+	MaxIncludeDepth: defaultMaxIncludeDepth,
+	MaxBlockDepth:   defaultMaxBlockDepth,
+	MaxFindings:     defaultMaxFindings,
+}
 
 // Contexts are the values Input.Context accepts
 var Contexts = []string{"main", "http", "server", "location", "stream", "stream.server"}
+
+// default* are the limits a Limits field that is zero or less uses, whatever DefaultLimits holds
+const (
+	defaultMaxFiles        = 1000
+	defaultMaxBytes        = 16 << 20
+	defaultMaxIncludeDepth = 10
+	defaultMaxBlockDepth   = 64
+	defaultMaxFindings     = 1000
+)
+
+// FindingLimitID is the rule ID of the last finding of a report that reached Limits.MaxFindings
+const FindingLimitID = "max-findings"
+
+// FindingLimitDocs describes the finding limit
+const FindingLimitDocs = "https://github.com/dokku/nginx-config-validator#reports"
 
 // Input is what to check
 type Input struct {
@@ -78,8 +102,12 @@ type Report struct {
 	// Allowed is true when no finding has the action refuse
 	Allowed bool `json:"allowed"`
 
-	// Findings are sorted by file and line
+	// Findings are sorted by file and line, except that when the check reached Limits.MaxFindings, the last finding
+	// has the rule ID FindingLimitID and says how many findings were left out
 	Findings []Finding `json:"findings"`
+
+	// FindingsLeftOut is how many findings the check left out because it reached Limits.MaxFindings
+	FindingsLeftOut int `json:"findings_left_out,omitempty"`
 }
 
 // LoadPolicy reads a policy and validates it, including its rule settings against the built-in rules, and compiles
@@ -143,6 +171,11 @@ func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.
 
 	config := &rules.Config{Entry: in.Entry, Root: rootBlocks(in.Context), ConfRoot: in.ConfRoot}
 	c := rules.NewContext(config, p, checker)
+	maxFindings := limits.MaxFindings
+	if maxFindings <= 0 {
+		maxFindings = defaultMaxFindings
+	}
+	c.LimitFindings(maxFindings)
 
 	follow := func(n *rules.Node, file string) bool {
 		for _, rule := range active {
@@ -200,6 +233,18 @@ func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.
 			report.Allowed = false
 		}
 	}
+	if dropped := c.DroppedFindings(); dropped > 0 {
+		report.Allowed = false
+		report.FindingsLeftOut = dropped
+		report.Findings = append(report.Findings, Finding{
+			RuleID:  FindingLimitID,
+			Risk:    policy.RiskHigh,
+			Action:  policy.ActionRefuse,
+			Message: leftOutMessage(dropped, c.DroppedRefusals(), maxFindings),
+			File:    in.Entry,
+			DocsURL: FindingLimitDocs,
+		})
+	}
 	return report, nil
 }
 
@@ -250,6 +295,19 @@ func subscriptions(meta rules.Meta) map[string]bool {
 		set[name] = true
 	}
 	return set
+}
+
+// leftOutMessage says how many findings a check left out, how many refusals among them, and how many it kept
+func leftOutMessage(dropped int, refusals int, kept int) string {
+	findings := fmt.Sprintf("%d more findings were", dropped)
+	if dropped == 1 {
+		findings = "1 more finding was"
+	}
+	refused := fmt.Sprintf("%d of them refusals", refusals)
+	if refusals == 1 {
+		refused = "1 of them a refusal"
+	}
+	return fmt.Sprintf("%s left out, %s, and %d were kept, so the config is not allowed; refusals are kept before warnings", findings, refused, kept)
 }
 
 // validateInput checks the input's fields
@@ -396,7 +454,8 @@ func (l *loader) read(file string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is not a regular file", file)
 	}
-	if l.bytes+info.Size() > l.limits.MaxBytes {
+	remaining := l.limits.MaxBytes - l.bytes
+	if info.Size() > remaining {
 		return nil, fmt.Errorf("the config is larger than %d bytes", l.limits.MaxBytes)
 	}
 
@@ -405,11 +464,15 @@ func (l *loader) read(file string) ([]byte, error) {
 		return nil, readError(file, err)
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, l.limits.MaxBytes-l.bytes+1))
+	readLimit := remaining
+	if readLimit < math.MaxInt64 {
+		readLimit++
+	}
+	data, err := io.ReadAll(io.LimitReader(f, readLimit))
 	if err != nil {
 		return nil, readError(file, err)
 	}
-	if l.bytes+int64(len(data)) > l.limits.MaxBytes {
+	if int64(len(data)) > remaining {
 		return nil, fmt.Errorf("the config is larger than %d bytes", l.limits.MaxBytes)
 	}
 
