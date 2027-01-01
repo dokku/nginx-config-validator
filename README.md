@@ -76,6 +76,7 @@ Files are read only through the given `fs.FS`, using absolute nginx paths from i
 - Only regular files are read. A directory, named pipe or device is an error.
 - Includes may nest 10 deep, and a cycle is an error.
 - A check reads at most 1000 files and 16 MiB in total.
+- Blocks may nest 64 deep, counted from the fragment's top level and continuing through included files, so an include inside two blocks adds to those two. Deeper nesting is an error.
 
 With `paths.check: resolve`, the default, symlinks are followed through the filesystem, which must implement `io/fs.ReadLinkFS`. `os.DirFS` does. Link targets are read from the root of the filesystem, which matches nginx only when the filesystem is rooted at `/`. With `paths.check: lexical`, paths are compared as cleaned text, for configs whose files live inside another filesystem, such as a container.
 

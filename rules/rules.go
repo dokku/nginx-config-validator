@@ -95,16 +95,69 @@ type Node struct {
 
 	// CaptureContextOnly is true for statements from capture context files, which are not checked
 	CaptureContextOnly bool
+
+	// linked is set by NewNode, which fills in block and depth
+	linked bool
+
+	// block is the nearest enclosing block, skipping include directives, or nil at the top level
+	block *Node
+
+	// depth is how many blocks enclose the node
+	depth int
+}
+
+// NewNode returns a node for a statement under a parent, nil at the top level, with its enclosing block and depth
+// worked out once. Parent and Depth then read them without walking up the tree, and BlockPath walks only the
+// enclosing blocks, skipping include directives, to build a new slice.
+func NewNode(statement *nginxconfig.Statement, parent *Node, inValueBlock bool, captureContextOnly bool) *Node {
+	n := &Node{Statement: statement, Parent: parent, InValueBlock: inValueBlock, CaptureContextOnly: captureContextOnly}
+	n.block = blockFrom(parent)
+	if n.block != nil {
+		n.depth = n.block.Depth() + 1
+	}
+	n.linked = true
+	return n
+}
+
+// blockFrom returns the nearest block at or above a node, skipping include directives, or nil
+func blockFrom(p *Node) *Node {
+	for ; p != nil; p = p.Parent {
+		if p.Name() != "include" {
+			return p
+		}
+		if p.linked {
+			return p.block
+		}
+	}
+	return nil
+}
+
+// enclosingBlock returns the nearest enclosing block, skipping include directives, or nil at the top level
+func (n *Node) enclosingBlock() *Node {
+	if n.linked {
+		return n.block
+	}
+	return blockFrom(n.Parent)
+}
+
+// Depth returns how many blocks enclose the node; include directives are not blocks and do not count
+func (n *Node) Depth() int {
+	if n.linked {
+		return n.depth
+	}
+	depth := 0
+	for p := n.enclosingBlock(); p != nil; p = p.enclosingBlock() {
+		depth++
+	}
+	return depth
 }
 
 // BlockPath returns the names of the blocks enclosing the node, outermost first, starting with the input context.
 // include directives are not blocks and do not appear.
 func (n *Node) BlockPath(root []string) []string {
 	names := []string{}
-	for p := n.Parent; p != nil; p = p.Parent {
-		if p.Name() != "include" {
-			names = append(names, p.Name())
-		}
+	for p := n.enclosingBlock(); p != nil; p = p.enclosingBlock() {
+		names = append(names, p.Name())
 	}
 	path := append([]string{}, root...)
 	for i := len(names) - 1; i >= 0; i-- {

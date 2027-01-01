@@ -251,3 +251,67 @@ func TestCheckStopsDuringARule(t *testing.T) {
 		t.Errorf("the rule saw %d statements after the context was cancelled, want fewer than %d", after, contextCheckInterval)
 	}
 }
+
+// nested returns depth blocks nested in each other around body
+func nested(depth int, body string) string {
+	return strings.Repeat("location / {\n", depth) + body + strings.Repeat("}\n", depth)
+}
+
+func TestCheckLimitsBlockDepth(t *testing.T) {
+	limits := DefaultLimits
+	limits.MaxBlockDepth = 3
+	root := writeFiles(t, map[string]string{
+		"ok.conf":           nested(3, "x;\n"),
+		"deep.conf":         nested(4, "x;\n"),
+		"include.conf":      nested(2, "include include.d/*.conf;\n"),
+		"include.d/a.conf":  nested(2, "x;\n"),
+		"included.conf":     nested(2, "include included.d/*.conf;\n"),
+		"included.d/a.conf": nested(1, "x;\n"),
+	})
+	for entry, allowed := range map[string]bool{"ok.conf": true, "deep.conf": false, "include.conf": false, "included.conf": true} {
+		seen := []string{}
+		_, err := check(t, root, Input{Entry: filepath.Join(root, entry), Context: "http", ConfRoot: root}, recordRule{seen: &seen}, limits)
+		if allowed && err != nil {
+			t.Errorf("%s: %v", entry, err)
+		}
+		if !allowed && (err == nil || !strings.Contains(err.Error(), "blocks are nested more than 3 deep")) {
+			t.Errorf("%s: expected a block depth error, got %v", entry, err)
+		}
+	}
+}
+
+func TestCheckDefaultBlockDepth(t *testing.T) {
+	root := writeFiles(t, map[string]string{
+		"ok.conf":   nested(DefaultLimits.MaxBlockDepth, "x;\n"),
+		"deep.conf": nested(DefaultLimits.MaxBlockDepth+1, "x;\n"),
+	})
+	p := &policy.Policy{Version: 1}
+	if _, err := Check(context.Background(), Input{FS: os.DirFS("/"), Entry: filepath.Join(root, "ok.conf"), Context: "server"}, p); err != nil {
+		t.Errorf("a config nested %d deep should be checked: %v", DefaultLimits.MaxBlockDepth, err)
+	}
+	report, err := Check(context.Background(), Input{FS: os.DirFS("/"), Entry: filepath.Join(root, "deep.conf"), Context: "server"}, p)
+	if err == nil {
+		t.Errorf("a config nested more than %d deep should fail the check: %+v", DefaultLimits.MaxBlockDepth, report)
+	}
+}
+
+func TestCheckUnsetLimitsUseTheDefaults(t *testing.T) {
+	root := writeFiles(t, map[string]string{
+		"app.conf":   "location / {\n  include inc.conf;\n}\n",
+		"inc.conf":   "x;\n",
+		"deep.conf":  nested(DefaultLimits.MaxBlockDepth+1, "x;\n"),
+		"deep2.conf": nested(DefaultLimits.MaxBlockDepth, "x;\n"),
+	})
+	for _, limits := range []Limits{{}, {MaxFiles: 10}, {MaxIncludeDepth: -1, MaxBlockDepth: -1}} {
+		for entry, allowed := range map[string]bool{"app.conf": true, "deep2.conf": true, "deep.conf": false} {
+			seen := []string{}
+			_, err := check(t, root, Input{Entry: filepath.Join(root, entry), Context: "server", ConfRoot: root}, recordRule{seen: &seen}, limits)
+			if allowed && err != nil {
+				t.Errorf("%+v %s: %v", limits, entry, err)
+			}
+			if !allowed && err == nil {
+				t.Errorf("%+v %s: expected the default block depth to fail the check", limits, entry)
+			}
+		}
+	}
+}
