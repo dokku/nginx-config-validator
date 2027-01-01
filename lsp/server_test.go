@@ -203,12 +203,13 @@ func TestUnsavedBufferInResolveMode(t *testing.T) {
 	if err := os.Symlink("/etc", filepath.Join(allowed, "link")); err != nil {
 		t.Fatal(err)
 	}
-	file := writeFile(t, filepath.Join(dir, "app.conf"), "root "+allowed+";\n")
+	site := filepath.Join(allowed, "site")
+	file := writeFile(t, filepath.Join(dir, "app.conf"), "root "+site+";\n")
 
 	for _, mode := range []string{"resolve", "lexical"} {
 		t.Run(mode, func(t *testing.T) {
 			c := startServer(t, "version: 1\npaths:\n  check: "+mode+"\n  serve: ["+allowed+"]\n", Options{Context: "server"})
-			c.open(t, file, 1, "root "+allowed+";\n")
+			c.open(t, file, 1, "root "+site+";\n")
 			if got := c.next(t, file); len(got) != 0 {
 				t.Fatalf("the saved text has diagnostics: %v", codes(got))
 			}
@@ -360,8 +361,28 @@ func TestLargeFileChecksInLinearTime(t *testing.T) {
 	if len(got) != MaxDiagnostics+1 {
 		t.Fatalf("got %d diagnostics, want %d and a last one for the rest", len(got), MaxDiagnostics+1)
 	}
-	if last := fmt.Sprint(got[MaxDiagnostics].Message); last != "2000 more findings in this file are not shown" {
-		t.Errorf("last diagnostic = %q", last)
+	if code := codes(got)[MaxDiagnostics]; code != validator.FindingLimitID {
+		t.Errorf("last diagnostic code = %q, want %s", code, validator.FindingLimitID)
+	}
+	if last := fmt.Sprint(got[MaxDiagnostics].Message); !strings.HasPrefix(last, "2000 more findings were left out") {
+		t.Errorf("last diagnostic = %q, want the validator's count of findings left out", last)
+	}
+}
+
+func TestCollectDiagnostics(t *testing.T) {
+	first := []protocol.Diagnostic{}
+	second := []protocol.Diagnostic{}
+	for i := 0; i < 700; i++ {
+		first = append(first, diagnostic(i+1, 1, protocol.DiagnosticSeverityError, "serve-path", "", "a"))
+		second = append(second, diagnostic(i+1, 1, protocol.DiagnosticSeverityError, "serve-path", "", "b"))
+	}
+	second = append(second, first[0], diagnostic(1, 1, protocol.DiagnosticSeverityError, validator.FindingLimitID, "", "left out"))
+	kept, limits, left := collectDiagnostics([][]protocol.Diagnostic{first, second})
+	if len(kept) != MaxDiagnostics || left != 400 {
+		t.Errorf("kept %d and left out %d, want %d and 400", len(kept), left, MaxDiagnostics)
+	}
+	if len(limits) != 1 || codes(limits)[0] != validator.FindingLimitID {
+		t.Errorf("limits = %v, want the finding limit kept apart", codes(limits))
 	}
 }
 
@@ -421,7 +442,7 @@ func TestSharedIncludedFile(t *testing.T) {
 
 func TestPartialChangeFallsBackToDisk(t *testing.T) {
 	dir := tempDir(t)
-	file := writeFile(t, filepath.Join(dir, "app.conf"), "root /srv;\n")
+	file := writeFile(t, filepath.Join(dir, "app.conf"), "root /srv/app;\n")
 	c := startServer(t, "version: 1\npaths:\n  serve: [/srv]\n", Options{Context: "server"})
 
 	c.open(t, file, 1, "root /etc;\n")
@@ -449,7 +470,7 @@ func TestPartialChangeFallsBackToDisk(t *testing.T) {
 
 func TestStaleChecksAreDropped(t *testing.T) {
 	dir := tempDir(t)
-	file := writeFile(t, filepath.Join(dir, "app.conf"), "root /srv;\n")
+	file := writeFile(t, filepath.Join(dir, "app.conf"), "root /srv/app;\n")
 	started := make(chan int32, 8)
 	release := make(chan struct{})
 	beforeCheck = func(doc uri.URI, version int32) {
@@ -520,7 +541,7 @@ func TestFixingAnIncludedFileClearsItsFindings(t *testing.T) {
 		t.Errorf("main.conf's check published inc.conf with version %d, want none", v)
 	}
 
-	c.change(t, included, 2, "\n\nroot /srv;\n")
+	c.change(t, included, 2, "\n\nroot /srv/app;\n")
 	deadline := time.After(10 * time.Second)
 	for {
 		select {
@@ -544,7 +565,7 @@ func TestFixingAnIncludedFileClearsItsFindings(t *testing.T) {
 
 func TestUnopenedDocuments(t *testing.T) {
 	dir := tempDir(t)
-	included := writeFile(t, filepath.Join(dir, "conf.d", "inc.conf"), "root /srv;\n")
+	included := writeFile(t, filepath.Join(dir, "conf.d", "inc.conf"), "root /srv/app;\n")
 	file := writeFile(t, filepath.Join(dir, "main.conf"), "include conf.d/*.conf;\n")
 	c := startServer(t, "version: 1\npaths:\n  include: ["+filepath.Join(dir, "conf.d")+"]\n  serve: [/srv]\n", Options{Context: "server"})
 
@@ -578,7 +599,7 @@ func TestUnopenedDocuments(t *testing.T) {
 
 func TestClosePublishesAfterAnOlderPublish(t *testing.T) {
 	dir := tempDir(t)
-	file := writeFile(t, filepath.Join(dir, "app.conf"), "root /srv;\n")
+	file := writeFile(t, filepath.Join(dir, "app.conf"), "root /srv/app;\n")
 	held := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once

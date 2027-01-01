@@ -572,7 +572,8 @@ func (s *Server) texts() map[uri.URI]string {
 }
 
 // republish publishes, for each target file, the findings every document's latest check put on it, at most
-// MaxDiagnostics of them. Publishes are serialised from reading the findings through sending them, so an older set
+// MaxDiagnostics of them, plus the finding of each check that reached the validator's finding limit, which says how
+// many findings that check left out. Publishes are serialised from reading the findings through sending them, so an older set
 // cannot arrive after a newer one, and a republish that started finishes every target even when its check is then
 // cancelled. Only the checked document's own diagnostics carry a version, the one its check read.
 func (s *Server) republish(ctx context.Context, targets []uri.URI, lengths *lineLengths, checked uri.URI, version int32, hasVersion bool) error {
@@ -588,23 +589,11 @@ func (s *Server) republish(ctx context.Context, targets []uri.URI, lengths *line
 			docs = append(docs, doc)
 		}
 		sort.Slice(docs, func(i, j int) bool { return docs[i] < docs[j] })
-		diagnostics := []protocol.Diagnostic{}
-		seen := map[string]bool{}
-		left := 0
+		lists := make([][]protocol.Diagnostic, 0, len(docs))
 		for _, doc := range docs {
-			for _, d := range s.findings[target][doc] {
-				key := fmt.Sprintf("%d\x00%v\x00%v", d.Range.Start.Line, d.Code, d.Message)
-				if seen[key] {
-					continue
-				}
-				seen[key] = true
-				if len(diagnostics) >= MaxDiagnostics {
-					left++
-					continue
-				}
-				diagnostics = append(diagnostics, d)
-			}
+			lists = append(lists, s.findings[target][doc])
 		}
+		diagnostics, limits, left := collectDiagnostics(lists)
 		if len(s.findings[target]) == 0 {
 			delete(s.findings, target)
 		}
@@ -617,6 +606,7 @@ func (s *Server) republish(ctx context.Context, targets []uri.URI, lengths *line
 		if left > 0 {
 			diagnostics = append(diagnostics, diagnostic(1, lengths.get(target.FsPath(), 1), protocol.DiagnosticSeverityWarning, "", "", fmt.Sprintf("%d more findings in this file are not shown", left)))
 		}
+		diagnostics = append(diagnostics, limits...)
 		params.Diagnostics = diagnostics
 		if beforeNotify != nil {
 			beforeNotify(target, checked)
@@ -644,6 +634,39 @@ func (f *recordingFS) Open(name string) (fs.File, error) {
 func (f *recordingFS) Stat(name string) (fs.FileInfo, error) {
 	f.read[name] = true
 	return f.Overlay.Stat(name)
+}
+
+// collectDiagnostics merges the diagnostics several checks put on one file, dropping repeats. It keeps at most
+// MaxDiagnostics of them and says how many more it left out, and returns the findings of checks that reached the
+// validator's finding limit apart, so they are always published.
+func collectDiagnostics(lists [][]protocol.Diagnostic) (kept []protocol.Diagnostic, limits []protocol.Diagnostic, left int) {
+	kept = []protocol.Diagnostic{}
+	seen := map[string]bool{}
+	for _, list := range lists {
+		for _, d := range list {
+			key := fmt.Sprintf("%d\x00%v\x00%v", d.Range.Start.Line, d.Code, d.Message)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if isFindingLimit(d) {
+				limits = append(limits, d)
+				continue
+			}
+			if len(kept) >= MaxDiagnostics {
+				left++
+				continue
+			}
+			kept = append(kept, d)
+		}
+	}
+	return kept, limits, left
+}
+
+// isFindingLimit returns whether a diagnostic is the validator's finding for a check that reached its finding limit
+func isFindingLimit(d protocol.Diagnostic) bool {
+	code, ok := d.Code.(protocol.String)
+	return ok && string(code) == validator.FindingLimitID
 }
 
 // diagnostic builds a diagnostic that covers a 1-based line of a file, or the first line when line is 0, up to the

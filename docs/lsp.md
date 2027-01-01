@@ -14,7 +14,7 @@ nginx-config-validator lsp --policy policy.yml [--context BLOCK] [--conf-root DI
 - A file that is saved without being open is checked from disk, without being opened. A change to a file that is not open is ignored.
 - Changes made on disk, to files that are not open, are not seen until a file that reads them is checked again, and neither are files created or removed in a directory an include glob reads.
 - An error that stops the check, such as a parse error, is published on the file and line it names, when it starts with `FILE:LINE:` or ends with `at FILE:LINE` or `at FILE`. Otherwise it is published on the first line of the file that was checked.
-- At most 1000 diagnostics are published for one file. A last diagnostic says how many more findings were left out.
+- At most 1000 diagnostics are published for one file. A last diagnostic says how many more findings were left out. When a check reaches the validator's finding limit, its `max-findings` finding, which counts the findings the check left out, is published after them on the checked file.
 - The editor sends the whole text on each change. A change to part of the text cannot be applied: the server logs it, and checks the file as saved on disk until the editor sends the whole text again.
 - Files are checked one at a time, in the background. When a file changes while its check runs, that check is stopped and only the latest text is checked. Only a file's own check puts its version on the diagnostics published for it.
 - A notification that cannot be read is logged to the editor and dropped.
