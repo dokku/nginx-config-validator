@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"sync"
 	"time"
+
+	"github.com/dokku/nginx-config-validator/paths"
 )
 
 // Overlay is a filesystem rooted at / that serves the editor's text for open files and passes everything else to a
@@ -54,6 +56,19 @@ func (o *Overlay) Open(name string) (fs.File, error) {
 		return &memFile{info: memInfo{name: baseName(name), size: int64(len(text))}, reader: bytes.NewReader(text)}, nil
 	}
 	return o.base.Open(name)
+}
+
+// OpenRegular opens a regular file, serving the editor's text when it is open, and opens anything else in the base
+// filesystem with paths.OpenRegular, so a named pipe or device is never opened when the base filesystem is
+// validator.RootFS
+func (o *Overlay) OpenRegular(name string) (fs.File, error) {
+	if !fs.ValidPath(name) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+	}
+	if text, ok := o.text(name); ok {
+		return &memFile{info: memInfo{name: baseName(name), size: int64(len(text))}, reader: bytes.NewReader(text)}, nil
+	}
+	return paths.OpenRegular(o.base, name)
 }
 
 // Stat describes a file, as a regular file of the editor's text's size when it is open
@@ -134,4 +149,5 @@ func (i memInfo) Sys() any { return nil }
 
 var _ fs.ReadLinkFS = (*Overlay)(nil)
 var _ fs.StatFS = (*Overlay)(nil)
+var _ paths.RegularOpener = (*Overlay)(nil)
 var _ io.Reader = (*memFile)(nil)

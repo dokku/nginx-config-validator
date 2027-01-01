@@ -78,7 +78,7 @@ const FindingLimitDocs = "https://github.com/dokku/nginx-config-validator#report
 
 // Input is what to check
 type Input struct {
-	// FS is the filesystem, rooted at /; usually os.DirFS("/")
+	// FS is the filesystem, rooted at /; usually RootFS("/"), which never opens a named pipe or device
 	FS fs.FS
 
 	// Entry is the absolute path of the config or fragment
@@ -177,19 +177,15 @@ func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.
 	}
 	c.LimitFindings(maxFindings)
 
-	follow := func(n *rules.Node, file string) bool {
-		for _, rule := range active {
-			if filter, ok := rule.(rules.IncludeFilter); ok {
-				c.Use(rule, actions[rule.Meta().ID])
-				if !filter.MayFollow(c, n, file) {
-					return false
-				}
-			}
+	filters := includeFilters{c: c}
+	for _, rule := range active {
+		if _, ok := rule.(rules.IncludeFilter); ok {
+			filters.rules = append(filters.rules, rule)
+			filters.actions = append(filters.actions, actions[rule.Meta().ID])
 		}
-		return true
 	}
-
-	if err := loadConfig(ctx, in, limits, follow, config); err != nil {
+	l := &loader{follow: filters.follow, recheck: checker.Mode == paths.Resolve}
+	if err := l.run(ctx, in, limits, config); err != nil {
 		return nil, err
 	}
 
@@ -256,25 +252,44 @@ func Load(ctx context.Context, in Input, limits Limits) (*rules.Config, error) {
 		return nil, err
 	}
 	config := &rules.Config{Entry: in.Entry, Root: rootBlocks(in.Context), ConfRoot: in.ConfRoot}
-	follow := func(n *rules.Node, file string) bool {
-		return true
+	l := &loader{
+		follow: func(n *rules.Node, file string) (bool, bool) { return true, false },
 	}
-	if err := loadConfig(ctx, in, limits, follow, config); err != nil {
+	if err := l.run(ctx, in, limits, config); err != nil {
 		return nil, err
 	}
 	return config, nil
 }
 
-// loadConfig reads the entry file and the capture context files into config, following the includes follow allows
-func loadConfig(ctx context.Context, in Input, limits Limits, follow func(n *rules.Node, file string) bool, config *rules.Config) error {
-	l := &loader{ctx: ctx, fsys: in.FS, confRoot: in.ConfRoot, limits: limits, follow: follow}
-	nodes, err := l.load(in.Entry, nil, false, 0, map[string]bool{})
+// includeFilters asks the rules that decide which included files are read
+type includeFilters struct {
+	c       *rules.Context
+	rules   []rules.Rule
+	actions []policy.Action
+}
+
+// follow returns whether an included file may be read, and whether a rule reported a finding about it
+func (f includeFilters) follow(n *rules.Node, file string) (bool, bool) {
+	before := f.c.FindingCount()
+	for i, rule := range f.rules {
+		f.c.Use(rule, f.actions[i])
+		if !rule.(rules.IncludeFilter).MayFollow(f.c, n, file) {
+			return false, true
+		}
+	}
+	return true, f.c.FindingCount() != before
+}
+
+// run reads the entry file and the capture context files into config, following the includes follow allows
+func (l *loader) run(ctx context.Context, in Input, limits Limits, config *rules.Config) error {
+	l.ctx, l.fsys, l.confRoot, l.limits = ctx, in.FS, in.ConfRoot, limits
+	nodes, err := l.load(in.Entry, nil, false, false, 0, map[string]bool{})
 	if err != nil {
 		return err
 	}
 	config.Nodes = nodes
 	for _, file := range in.CaptureContext {
-		nodes, err := l.load(file, nil, true, 0, map[string]bool{})
+		nodes, err := l.load(file, nil, true, false, 0, map[string]bool{})
 		if err != nil {
 			return err
 		}
@@ -359,14 +374,18 @@ type loader struct {
 	fsys     fs.FS
 	confRoot string
 	limits   Limits
-	follow   func(n *rules.Node, file string) bool
-	files    []string
-	bytes    int64
+	// follow returns whether an included file may be read, and whether a finding was reported about it
+	follow func(n *rules.Node, file string) (bool, bool)
+	files  []string
+	// recheck asks follow again about the path an included file was opened at, when the filesystem can tell it, so a
+	// file swapped between the include filters' check and the read is caught
+	recheck bool
+	bytes   int64
 }
 
 // load reads and parses one file and expands its includes. stack holds the files being read, to find cycles. Unset
 // limits take their defaults here, where every read starts.
-func (l *loader) load(file string, parent *rules.Node, captureOnly bool, depth int, stack map[string]bool) ([]*rules.Node, error) {
+func (l *loader) load(file string, parent *rules.Node, captureOnly bool, reported bool, depth int, stack map[string]bool) ([]*rules.Node, error) {
 	l.limits = l.limits.withDefaults()
 	if err := l.ctx.Err(); err != nil {
 		return nil, err
@@ -375,8 +394,15 @@ func (l *loader) load(file string, parent *rules.Node, captureOnly bool, depth i
 		return nil, fmt.Errorf("include cycle at %s", file)
 	}
 
-	data, err := l.read(file)
-	if err != nil {
+	var recheck func(real string) bool
+	if l.recheck && parent != nil && !captureOnly && !reported {
+		recheck = func(real string) bool {
+			ok, _ := l.follow(parent, real)
+			return ok
+		}
+	}
+	data, skip, err := l.read(file, recheck)
+	if err != nil || skip {
 		return nil, err
 	}
 
@@ -423,13 +449,18 @@ func (l *loader) nodes(statements []*nginxconfig.Statement, parent *rules.Node, 
 		for _, file := range files {
 			// capture context files are read, never checked, so include filters do not report on them, but every file
 			// they include is read so that none of its regexes is missed
-			if !captureOnly && !l.follow(n, file) {
-				continue
+			reported := false
+			if !captureOnly {
+				ok, r := l.follow(n, file)
+				if !ok {
+					continue
+				}
+				reported = r
 			}
 			if depth+1 > l.limits.MaxIncludeDepth {
 				return nil, fmt.Errorf("includes are nested more than %d deep at %s:%d", l.limits.MaxIncludeDepth, statement.File, statement.Line)
 			}
-			children, err := l.load(file, n, captureOnly, depth+1, stack)
+			children, err := l.load(file, n, captureOnly, reported, depth+1, stack)
 			if err != nil {
 				return nil, err
 			}
@@ -440,47 +471,78 @@ func (l *loader) nodes(statements []*nginxconfig.Statement, parent *rules.Node, 
 	return nodes, nil
 }
 
-// read returns a regular file's contents within the file and byte limits
-func (l *loader) read(file string) ([]byte, error) {
+// read returns a regular file's contents within the file and byte limits. When recheck is set, the file is an include
+// the include filters allowed, and when the filesystem can tell the path the file was opened at and it differs from
+// the path the filters checked, recheck decides again, right after the open and before anything about the file is
+// reported, so a symlink swapped in after the check can neither be read nor have its size or type told. When the open
+// finds a file it does not open, recheck decides about the path it was found at, for the same reason, and when the
+// open finds nothing, the error does not say why. Both need a filesystem that implements paths.RegularOpener, such as
+// RootFS. skip is true when recheck refused the file.
+func (l *loader) read(file string, recheck func(real string) bool) (data []byte, skip bool, err error) {
 	if len(l.files) >= l.limits.MaxFiles {
-		return nil, fmt.Errorf("the config reads more than %d files", l.limits.MaxFiles)
+		return nil, false, fmt.Errorf("the config reads more than %d files", l.limits.MaxFiles)
 	}
 
 	fsPath, err := nginxconfig.FSPath(file)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	f, err := paths.OpenRegular(l.fsys, fsPath)
+	if _, opener := l.fsys.(paths.RegularOpener); err != nil && recheck != nil && opener {
+		var found *paths.FoundError
+		switch {
+		case !errors.As(err, &found):
+			return nil, false, fmt.Errorf("unable to read %s", file)
+		case found.OutsideRoot:
+			return nil, false, fmt.Errorf("%s was opened outside the root of the filesystem", file)
+		case found.RealPath != file && !recheck(found.RealPath):
+			return nil, true, nil
+		}
+	}
 	if errors.Is(err, paths.ErrNotRegular) {
-		return nil, fmt.Errorf("%s is not a regular file", file)
+		return nil, false, fmt.Errorf("%s is not a regular file", file)
 	}
 	if err != nil {
-		return nil, readError(file, err)
+		return nil, false, readError(file, err)
 	}
 	defer f.Close()
+	if recheck != nil {
+		if pather, ok := f.(paths.RealPather); ok {
+			real, err := pather.RealPath()
+			switch {
+			case errors.Is(err, errors.ErrUnsupported):
+			case errors.Is(err, paths.ErrOutsideRoot):
+				return nil, false, fmt.Errorf("%s was opened outside the root of the filesystem", file)
+			case err != nil:
+				return nil, false, readError(file, err)
+			case real != file && !recheck(real):
+				return nil, true, nil
+			}
+		}
+	}
 	info, err := f.Stat()
 	if err != nil {
-		return nil, readError(file, err)
+		return nil, false, readError(file, err)
 	}
 	remaining := l.limits.MaxBytes - l.bytes
 	if info.Size() > remaining {
-		return nil, fmt.Errorf("the config is larger than %d bytes", l.limits.MaxBytes)
+		return nil, false, fmt.Errorf("the config is larger than %d bytes", l.limits.MaxBytes)
 	}
 	readLimit := remaining
 	if readLimit < math.MaxInt64 {
 		readLimit++
 	}
-	data, err := io.ReadAll(io.LimitReader(f, readLimit))
+	data, err = io.ReadAll(io.LimitReader(f, readLimit))
 	if err != nil {
-		return nil, readError(file, err)
+		return nil, false, readError(file, err)
 	}
 	if int64(len(data)) > remaining {
-		return nil, fmt.Errorf("the config is larger than %d bytes", l.limits.MaxBytes)
+		return nil, false, fmt.Errorf("the config is larger than %d bytes", l.limits.MaxBytes)
 	}
 
 	l.bytes += int64(len(data))
 	l.files = append(l.files, file)
-	return data, nil
+	return data, false, nil
 }
 
 // readError names the nginx path of a file that could not be read, without the filesystem's own path for it
@@ -492,23 +554,15 @@ func readError(file string, err error) error {
 	return fmt.Errorf("unable to read %s: %w", file, err)
 }
 
-// globFS is the filesystem include globs are expanded through. It lists only directories and opens only regular files
-// and directories, so a named pipe or a device in an include pattern is never opened: opening one can block or act on
-// the device.
+// globFS is the filesystem include globs are expanded through. It lists only directories and opens only regular files,
+// so a named pipe or a device in an include pattern is never opened: opening one can block or act on the device.
 type globFS struct {
 	fsys fs.FS
 }
 
-// Open opens a regular file, through paths.OpenRegular, or a directory. fs.Glob lists directories with ReadDir and
-// does not call it.
+// Open opens a regular file through paths.OpenRegular, and refuses anything else, directories included. fs.Glob lists
+// directories with ReadDir and does not call it.
 func (g globFS) Open(name string) (fs.File, error) {
-	info, err := statFile(g.fsys, name)
-	if err != nil {
-		return nil, err
-	}
-	if info.IsDir() {
-		return g.fsys.Open(name)
-	}
 	return paths.OpenRegular(g.fsys, name)
 }
 

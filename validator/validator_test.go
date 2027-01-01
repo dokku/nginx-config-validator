@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/dokku/nginx-config-validator/policy"
@@ -140,9 +139,7 @@ func TestCheckFailures(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "dir.conf"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Mkfifo(filepath.Join(root, "pipe.conf"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	hasFIFO := mkfifo(t, filepath.Join(root, "pipe.conf"))
 
 	cases := map[string]struct {
 		entry  string
@@ -156,6 +153,9 @@ func TestCheckFailures(t *testing.T) {
 		"depth":       {"deep.conf", Limits{MaxFiles: 10, MaxBytes: 1 << 20, MaxIncludeDepth: 1}},
 		"bytes":       {"big.conf", Limits{MaxFiles: 10, MaxBytes: 100, MaxIncludeDepth: 10}},
 		"files":       {"many.conf", Limits{MaxFiles: 2, MaxBytes: 1 << 20, MaxIncludeDepth: 10}},
+	}
+	if !hasFIFO {
+		delete(cases, "named pipe")
 	}
 	for name, tc := range cases {
 		seen := []string{}

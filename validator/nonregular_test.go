@@ -1,3 +1,5 @@
+//go:build unix
+
 package validator
 
 import (
@@ -15,7 +17,6 @@ import (
 	"time"
 
 	"github.com/dokku/nginx-config-validator/paths"
-	"github.com/dokku/nginx-config-validator/policy"
 )
 
 // openOnlyFS is a filesystem that lists a directory only by opening it, as a filesystem without io/fs.ReadDirFS does
@@ -207,21 +208,5 @@ func TestRootFSWhileAFileIsSwapped(t *testing.T) {
 		if _, err := checkWithin(t, e, RootFS("/"), "include {confd}/link;"); err != nil && !strings.Contains(err.Error(), "is not a regular file") {
 			t.Fatalf("unexpected error: %v", err)
 		}
-	}
-}
-
-// plainFS is a filesystem that can open files and read symlinks, but not stat a file without opening it
-type plainFS struct {
-	fsys fs.FS
-}
-
-func (p plainFS) Open(name string) (fs.File, error)      { return p.fsys.Open(name) }
-func (p plainFS) ReadLink(name string) (string, error)   { return fs.ReadLink(p.fsys, name) }
-func (p plainFS) Lstat(name string) (fs.FileInfo, error) { return fs.Lstat(p.fsys, name) }
-
-func TestCheckNeedsAStatFS(t *testing.T) {
-	root := writeFiles(t, map[string]string{"app.conf": "x;\n"})
-	if _, err := Check(context.Background(), Input{FS: plainFS{os.DirFS("/")}, Entry: filepath.Join(root, "app.conf")}, &policy.Policy{Version: 1}); err == nil {
-		t.Error("a filesystem that cannot stat files without opening them should be refused")
 	}
 }

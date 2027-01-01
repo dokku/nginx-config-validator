@@ -32,3 +32,8 @@ func openRegular(path string) (*os.File, error) {
 	}
 	return f, nil
 }
+
+// openPath cannot tell the path of an open file on this system
+func openPath(f *os.File) (string, error) {
+	return "", errNoOpenPath
+}

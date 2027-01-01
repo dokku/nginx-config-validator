@@ -630,6 +630,12 @@ func (f *recordingFS) Open(name string) (fs.File, error) {
 	return f.Overlay.Open(name)
 }
 
+// OpenRegular opens a regular file and records its path
+func (f *recordingFS) OpenRegular(name string) (fs.File, error) {
+	f.read[name] = true
+	return f.Overlay.OpenRegular(name)
+}
+
 // Stat describes a file and records its path
 func (f *recordingFS) Stat(name string) (fs.FileInfo, error) {
 	f.read[name] = true
