@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode/utf16"
 
 	nginxconfig "github.com/dokku/nginx-config-parser"
@@ -81,9 +82,15 @@ type Server struct {
 	exited    bool
 }
 
+// workerStopTimeout is how long Serve waits for a running check after the connection ends. A check can be stuck in a
+// read that cancelling does not stop, such as opening a FIFO, so Serve returns without it rather than keep the
+// process from exiting.
+var workerStopTimeout = time.Second
+
 // Serve runs a server over a stream, usually stdin and stdout, until the client sends exit, the stream ends or ctx
 // is done. overlay serves the open files and reads everything else, including includes, from its base filesystem. It
-// returns ErrExitWithoutShutdown when the client sent exit without shutdown.
+// returns ErrExitWithoutShutdown when the client sent exit without shutdown. A check still running then is cancelled,
+// and Serve waits for it at most workerStopTimeout.
 func Serve(ctx context.Context, stream io.ReadWriteCloser, overlay *Overlay, options Options) error {
 	s := &Server{
 		options:   options,
@@ -110,7 +117,10 @@ func Serve(ctx context.Context, stream io.ReadWriteCloser, overlay *Overlay, opt
 		_ = s.conn.Close()
 	}
 	s.stop()
-	<-workerDone
+	select {
+	case <-workerDone:
+	case <-time.After(workerStopTimeout):
+	}
 
 	s.mu.Lock()
 	exited, shutdown := s.exited, s.shutdown
