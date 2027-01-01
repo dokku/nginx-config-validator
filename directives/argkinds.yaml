@@ -1109,20 +1109,23 @@ js_content:
   source: njs/nginx/ngx_http_js_module.c:ngx_http_js_content
 js_engine:
   rest: literal
+  category: [scripting]
   source: njs/nginx/ngx_js.c:ngx_js_engine
 js_fetch_ciphers:
   args: [literal]
+  category: [scripting]
   source: njs/nginx/ngx_http_js_module.c:ngx_conf_set_str_slot
 js_fetch_conf_command:
-  args: [literal, literal]
+  pick: conf-command
+  category: [read-file, scripting]
   source: njs/nginx/ngx_http_js_module.c:ngx_conf_set_keyval_slot
 js_fetch_proxy:
   args: [upstream-url]
-  category: [upstream]
+  category: [upstream, scripting]
   source: njs/nginx/ngx_http_js_module.c:ngx_http_js_fetch_proxy
 js_fetch_trusted_certificate:
   args: [file-path]
-  category: [read-file]
+  category: [read-file, scripting]
   source: njs/nginx/ngx_http_js_module.c:ngx_conf_set_str_slot
 js_filter:
   args: [literal]
@@ -1155,7 +1158,7 @@ js_periodic:
   source: njs/nginx/ngx_http_js_module.c:ngx_http_js_periodic
 js_preload_object:
   pick: import
-  category: [scripting]
+  category: [read-file, scripting]
   source: njs/nginx/ngx_js.c:ngx_js_preload_object
 js_preread:
   args: [literal]
@@ -1168,10 +1171,11 @@ js_set:
 js_shared_dict_zone:
   rest: literal
   params: {zone: literal, timeout: time, type: literal, state: file-path}
-  category: [cache-path, read-file]
+  category: [cache-path, read-file, scripting]
   source: njs/nginx/ngx_js_shared_dict.c:ngx_js_shared_dict_zone
 js_var:
   args: [literal, literal]
+  category: [scripting]
   source: njs/nginx/ngx_http_js_module.c:ngx_http_js_var
 log_by_lua:
   args: [opaque]
@@ -1234,7 +1238,8 @@ lua_ssl_ciphers:
   args: [literal]
   source: lua/src/ngx_http_lua_module.c:ngx_conf_set_str_slot
 lua_ssl_conf_command:
-  args: [literal, literal]
+  pick: conf-command
+  category: [read-file]
   source: lua/src/ngx_http_lua_module.c:ngx_conf_set_keyval_slot
 lua_ssl_crl:
   args: [file-path]

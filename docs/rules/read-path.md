@@ -1,6 +1,6 @@
 # read-path
 
-Checks files nginx reads at startup or per request: certificates, keys, CRLs, password files, `auth_basic_user_file`, `js_import` and the other directives tagged `read-file` in the argument kinds.
+Checks files nginx reads at startup or per request: certificates, keys, CRLs, password files, `auth_basic_user_file`, `js_import`, the files named by `ssl_conf_command`, `lua_ssl_conf_command`, `js_fetch_conf_command` and the upstream `*_ssl_conf_command` forms, and the other directives tagged `read-file` in the argument kinds.
 
 Relative paths resolve against the conf root. `data:` values are skipped and `engine:` keys are refused in every mode. A value with variables must be contained in `paths.read` in every mode, so with an empty `paths.read` it is refused.
 
