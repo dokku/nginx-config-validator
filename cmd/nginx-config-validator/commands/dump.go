@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/dokku/nginx-config-validator/rules"
@@ -112,7 +113,7 @@ func (d *dumper) nodes(nodes []*rules.Node, depth int) {
 	indent := strings.Repeat("    ", depth)
 	for _, n := range nodes {
 		if n.File != d.file {
-			fmt.Fprintf(&d.b, "%s# %s:%d\n", indent, n.File, n.Line)
+			fmt.Fprintf(&d.b, "%s# %s:%d\n", indent, commentPath(n.File), n.Line)
 			d.file = n.File
 		}
 
@@ -127,12 +128,25 @@ func (d *dumper) nodes(nodes []*rules.Node, depth int) {
 			d.nodes(n.Children, depth+1)
 			fmt.Fprintf(&d.b, "%s}\n", indent)
 		case n.Name() == "include" && len(n.IncludedFiles) > 0:
-			fmt.Fprintf(&d.b, "%s# %s;\n", indent, text)
+			for _, line := range strings.Split(text+";", "\n") {
+				fmt.Fprintf(&d.b, "%s# %s\n", indent, line)
+			}
 			d.nodes(n.Children, depth)
 		default:
 			fmt.Fprintf(&d.b, "%s%s;\n", indent, text)
 		}
 	}
+}
+
+// commentPath returns a file path for a comment, quoted when it holds a control character, so a file name cannot end
+// the comment and add a statement
+func commentPath(path string) string {
+	for i := 0; i < len(path); i++ {
+		if path[i] < 0x20 || path[i] == 0x7f {
+			return strconv.Quote(path)
+		}
+	}
+	return path
 }
 
 // rawTokens returns a statement's tokens as written, joined by spaces

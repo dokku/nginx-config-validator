@@ -90,8 +90,8 @@ func (c *ExplainCommand) Run(args []string) int {
 	})
 }
 
-// renderExplain returns a rule's summary, risk, default action, options, examples from its docs page, and the policy
-// keys that change it
+// renderExplain returns a rule's summary, risk, default action, options, examples from its docs page, and its action
+// and option keys in the policy
 func renderExplain(meta rules.Meta, page string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n\n%s\n\n", meta.ID, meta.Summary)
@@ -128,7 +128,8 @@ func renderExplain(meta rules.Meta, page string) string {
 	return b.String()
 }
 
-// docsExamples returns the "## Examples" section of a docs page as indented text, without its code fences
+// docsExamples returns the "## Examples" section of a docs page as indented text, without its code fences or the
+// backticks of its labels
 func docsExamples(page string) string {
 	var b strings.Builder
 	inSection, inCode := false, false
@@ -146,7 +147,7 @@ func docsExamples(page string) string {
 		case inCode:
 			fmt.Fprintf(&b, "    %s\n", line)
 		case strings.TrimSpace(line) != "":
-			fmt.Fprintf(&b, "  %s\n", line)
+			fmt.Fprintf(&b, "  %s\n", strings.ReplaceAll(line, "`", ""))
 		}
 	}
 	return b.String()

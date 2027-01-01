@@ -106,3 +106,53 @@ func TestEveryRuleExplainsWithExamples(t *testing.T) {
 		}
 	}
 }
+
+func TestDumpCommentsCannotAddStatements(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"nginx.conf":                    "http {\n    include conf.d/*.conf;\n    include \"other\nlisten 8082;\n.conf\";\n}\n",
+		"conf.d/a\nlisten 8081;\n.conf": "server_tokens off;\n",
+		"other\nlisten 8082;\n.conf":    "server_tokens on;\n",
+	}
+	for name, content := range files {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	config, err := loadConfig(context.Background(), filepath.Join(root, "nginx.conf"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(config.Files) != 3 {
+		t.Fatalf("files = %q, want the entry and both includes", config.Files)
+	}
+	out := renderDump(config)
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "listen") {
+			t.Errorf("dump printed a statement from a file name or an include argument:\n%s", out)
+		}
+	}
+}
+
+func TestExplainStripsBackticks(t *testing.T) {
+	for _, rule := range rules.Catalog() {
+		page, err := fs.ReadFile(docs.Rules, "rules/"+rule.Meta().ID+".md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		examples := docsExamples(string(page))
+		for _, line := range strings.Split(examples, "\n") {
+			if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "    ") && strings.Contains(line, "`") {
+				t.Errorf("%s: the example label %q holds markdown backticks", rule.Meta().ID, line)
+			}
+		}
+	}
+}
