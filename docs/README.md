@@ -4,6 +4,7 @@
 - [Presets](presets.md): the `dokku-app` and `dokku-openresty-include` policies
 - [Custom rules](custom-rules.md): rules written in CEL in the policy
 - [Simulate](simulate.md): which server and location nginx picks for a request
+- [Language server](lsp.md): checking files as they are edited
 
 ## Rules
 
