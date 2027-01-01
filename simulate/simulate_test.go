@@ -306,3 +306,61 @@ func TestValidateHost(t *testing.T) {
 		}
 	}
 }
+
+// hasControl returns whether a string holds a control character
+func hasControl(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func TestErrorsQuoteConfigText(t *testing.T) {
+	config := loadText(t, "http {\n  server {\n    listen 80;\n    location \"$\x1b]0;PWNED\x07\x1b[31mRED\" {\n    }\n    server_name \"~^a\\\\d\x1b$\";\n  }\n}\n")
+	_, err := Simulate(config, Request{Port: 80, URI: "/x"}, "")
+	var cannot *CannotSimulateError
+	if !errors.As(err, &cannot) || hasControl(err.Error()) {
+		t.Errorf("location error = %q, want a cannot simulate error with control characters escaped", err)
+	}
+	_, err = Simulate(config, Request{Host: "b.test", Port: 80, URI: "/x"}, "")
+	if !errors.As(err, &cannot) || hasControl(err.Error()) {
+		t.Errorf("server_name error = %q, want a cannot simulate error with control characters escaped", err)
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a\x1b[31m.conf")
+	if err := os.WriteFile(path, []byte("http {\n  server {\n    location ~~ /x {\n    }\n  }\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := validator.Load(context.Background(), validator.Input{FS: os.DirFS("/"), Entry: path, ConfRoot: dir}, validator.DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Simulate(loaded, Request{Port: 80, URI: "/x"}, ""); err == nil || hasControl(err.Error()) {
+		t.Errorf("model error = %q, want the file name escaped", err)
+	}
+}
+
+func TestLongRequestLine(t *testing.T) {
+	config := loadFixture(t)
+	result, err := Simulate(config, Request{Address: "127.0.0.1", Port: 18080, URI: "/" + strings.Repeat("a", MaxRequestLine)}, "")
+	if err != nil || result.Status != 414 {
+		t.Fatalf("Simulate = %+v, %v, want a 414", result, err)
+	}
+	result, err = Simulate(config, Request{Address: "127.0.0.1", Port: 18080, URI: "/" + strings.Repeat("a", 4000)}, "")
+	if err != nil || result.Status != 0 {
+		t.Fatalf("Simulate = %+v, %v, want an answer for a request line under the limit", result, err)
+	}
+}
+
+func TestSimulateStopsWithTheContext(t *testing.T) {
+	config := loadFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := SimulateContext(ctx, config, Request{Host: "a.test", Address: "127.0.0.1", Port: 18080, URI: "/x.php"}, "")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("SimulateContext error = %v, want context.Canceled", err)
+	}
+}

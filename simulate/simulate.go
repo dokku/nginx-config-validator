@@ -5,6 +5,7 @@
 package simulate
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -102,6 +103,7 @@ func (e *CannotSimulateError) Error() string {
 
 // state is one simulation
 type state struct {
+	ctx      context.Context
 	model    *model
 	request  Request
 	result   *Result
@@ -109,9 +111,19 @@ type state struct {
 	server   *server
 }
 
-// Simulate works out what nginx does with a request to a loaded config. prefix is the nginx prefix relative paths
-// resolve against; empty means DefaultPrefix. A *CannotSimulateError means the answer would be a guess.
+// MaxRequestLine is the longest request line, with its CRLF, that nginx accepts with the default
+// large_client_header_buffers of 4 8k. A longer one gets a 414.
+const MaxRequestLine = 8192
+
+// Simulate is SimulateContext without a context
 func Simulate(config *rules.Config, request Request, prefix string) (*Result, error) {
+	return SimulateContext(context.Background(), config, request, prefix)
+}
+
+// SimulateContext works out what nginx does with a request to a loaded config. prefix is the nginx prefix relative
+// paths resolve against; empty means DefaultPrefix. A *CannotSimulateError means the answer would be a guess. It
+// stops with the context's error when ctx is done.
+func SimulateContext(ctx context.Context, config *rules.Config, request Request, prefix string) (*Result, error) {
 	if prefix == "" {
 		prefix = DefaultPrefix
 	}
@@ -150,7 +162,11 @@ func Simulate(config *rules.Config, request Request, prefix string) (*Result, er
 	}
 	address = address.Unmap()
 
-	s := &state{model: m, request: request, result: &Result{}}
+	if len(request.Method)+1+len(request.URI)+len(" HTTP/1.1\r\n") > MaxRequestLine {
+		return &Result{Status: 414}, nil
+	}
+
+	s := &state{ctx: ctx, model: m, request: request, result: &Result{}}
 	return s.run(address)
 }
 
@@ -345,8 +361,11 @@ func (s *state) findVirtualServer(addr *listenAddr, host string) (*server, strin
 		}
 
 		for _, entry := range regexes {
+			if err := s.ctx.Err(); err != nil {
+				return nil, "", err
+			}
 			if entry.name.regex == nil {
-				return nil, "", &CannotSimulateError{Reason: "server_name " + entry.name.name + ": " + entry.name.regexErr}
+				return nil, "", &CannotSimulateError{Reason: fmt.Sprintf("server_name %q: %s", entry.name.name, entry.name.regexErr)}
 			}
 			if match := entry.name.regex.FindStringSubmatch(analysis.Latin1(host)); match != nil {
 				s.setCaptures(match)
@@ -382,8 +401,11 @@ func (s *state) findLocation(level *location) (int, *location, error) {
 
 	if !noregex {
 		for _, loc := range level.regexes {
+			if err := s.ctx.Err(); err != nil {
+				return 0, nil, err
+			}
 			if loc.regex == nil {
-				return 0, nil, &CannotSimulateError{Reason: fmt.Sprintf("location at %s:%d: %s", loc.node.File, loc.node.Line, loc.regexErr)}
+				return 0, nil, &CannotSimulateError{Reason: fmt.Sprintf("location at %q line %d: %s", loc.node.File, loc.node.Line, loc.regexErr)}
 			}
 			match := loc.regex.FindStringSubmatch(analysis.Latin1(s.result.URI))
 			if match == nil {
@@ -402,7 +424,7 @@ func (s *state) findLocation(level *location) (int, *location, error) {
 
 		if len(level.predicates) > 0 {
 			loc := level.predicates[0]
-			return 0, nil, &CannotSimulateError{Reason: fmt.Sprintf("location %s at %s:%d depends on a variable's value", loc.name, loc.node.File, loc.node.Line)}
+			return 0, nil, &CannotSimulateError{Reason: fmt.Sprintf("location %q at %q line %d depends on a variable's value", loc.name, loc.node.File, loc.node.Line)}
 		}
 	}
 	return rc, matched, nil

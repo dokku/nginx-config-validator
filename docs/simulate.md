@@ -27,9 +27,9 @@ Answers follow nginx 1.31.11. Older versions differ in these known ways:
 
 ## Arguments
 
-The uri must start with `/` and hold no space or control character, `--address` must be an IP address and `--port` must be between 1 and 65535. Anything else is an invalid argument.
+The uri must start with `/` and hold no space or control character, `--address` must be an IP address and `--port` must be between 1 and 65535. Anything else is an invalid argument. A request line longer than 8192 bytes, with its CRLF, gets a 414, as with nginx's default `large_client_header_buffers 4 8k`.
 
-Exit codes are 0 for an answer, including a 400, 301 or 404 from nginx, 2 for invalid flags or arguments, and 3 when the config cannot be read or simulate cannot answer.
+Exit codes are 0 for an answer, including a 400, 301, 404 or 414 from nginx, 2 for invalid flags or arguments, and 3 when the config cannot be read or simulate cannot answer.
 
 ## Checked against nginx
 

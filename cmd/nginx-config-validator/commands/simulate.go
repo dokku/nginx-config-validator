@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -158,7 +159,7 @@ func (c *SimulateCommand) run(ctx context.Context, arguments map[string]command.
 	if err != nil {
 		return err
 	}
-	result, err := simulate.Simulate(config, simulate.Request{
+	result, err := simulate.SimulateContext(ctx, config, simulate.Request{
 		Host:    c.host,
 		Method:  c.method,
 		Scheme:  c.scheme,
@@ -167,6 +168,9 @@ func (c *SimulateCommand) run(ctx context.Context, arguments map[string]command.
 		URI:     uri,
 	}, c.prefix)
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return err
+		}
 		return couldNotCheck(err.Error(), nil)
 	}
 
@@ -183,6 +187,10 @@ func renderSimulate(result *simulate.Result) string {
 	var b strings.Builder
 	if result.Status == 400 {
 		b.WriteString("status: 400, nginx refuses the request\n")
+		return b.String()
+	}
+	if result.Status == 414 {
+		b.WriteString("status: 414, the request line is longer than nginx accepts\n")
 		return b.String()
 	}
 	fmt.Fprintf(&b, "uri: %q\n", result.URI)

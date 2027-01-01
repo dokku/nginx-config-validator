@@ -209,7 +209,7 @@ func (m *model) newServer(node *rules.Node, statements []*rules.Node, httpConf *
 			sawListen = true
 			addr, port, ok, err := parseListen(args[0])
 			if err != nil {
-				return nil, fmt.Errorf("%s:%d: %w", n.File, n.Line, err)
+				return nil, fmt.Errorf("%q line %d: %w", n.File, n.Line, err)
 			}
 			if !ok {
 				continue
@@ -328,7 +328,7 @@ func (m *model) newLocation(srv *server, n *rules.Node, parent *location) (*loca
 		switch modifier {
 		case "=", "^~", "~", "~*":
 		default:
-			return nil, fmt.Errorf("%s:%d: invalid location modifier %q", n.File, n.Line, modifier)
+			return nil, fmt.Errorf("%q line %d: invalid location modifier %q", n.File, n.Line, modifier)
 		}
 	case 1:
 		name = args[0]
@@ -343,7 +343,7 @@ func (m *model) newLocation(srv *server, n *rules.Node, parent *location) (*loca
 			modifier, name = "~", name[1:]
 		}
 	default:
-		return nil, fmt.Errorf("%s:%d: location takes one or two arguments", n.File, n.Line)
+		return nil, fmt.Errorf("%q line %d: location takes one or two arguments", n.File, n.Line)
 	}
 
 	loc.name = name

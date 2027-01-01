@@ -112,7 +112,7 @@ func TestTableAgainstNginx(t *testing.T) {
 	name := fmt.Sprintf("nginx-config-validator-simulate-%d", os.Getpid())
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	run := exec.CommandContext(ctx, "docker", "run", "-d", "--rm", "--name", name, "--network", "host",
+	run := exec.CommandContext(ctx, "docker", "run", "-d", "--rm", "--name", name, "--network", "host", "--pids-limit", "64",
 		"-v", dir+":/fixture:ro", image, "nginx", "-g", "daemon off;", "-c", "/fixture/nginx.conf")
 	if out, err := run.CombinedOutput(); err != nil {
 		t.Fatalf("docker run: %v: %s", err, out)
