@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -23,6 +24,10 @@ type LSPCommand struct {
 	policyFile string
 	context    string
 	confRoot   string
+
+	// stdin and stdout default to the process's, and are set by tests
+	stdin  io.Reader
+	stdout io.Writer
 }
 
 // Name returns the command name
@@ -118,26 +123,48 @@ func (c *LSPCommand) run(ctx context.Context) error {
 		return couldNotCheck(err.Error(), nil)
 	}
 
+	stdin, stdout := c.stdin, c.stdout
+	if stdin == nil {
+		stdin = os.Stdin
+	}
+	if stdout == nil {
+		stdout = os.Stdout
+	}
+	reader, writer := io.Pipe()
+	go func() {
+		_, err := io.Copy(writer, stdin)
+		_ = writer.CloseWithError(err)
+	}()
+
 	overlay := lsp.NewOverlay(os.DirFS("/").(fs.ReadLinkFS))
-	err = lsp.Serve(ctx, stdio{Reader: os.Stdin, Writer: os.Stdout}, overlay, lsp.Options{
+	err = lsp.Serve(ctx, stdio{reader: reader, Writer: stdout}, overlay, lsp.Options{
 		Policy:   p,
 		Context:  c.context,
 		ConfRoot: confRoot,
 		Version:  c.Version(),
 	})
+	if errors.Is(err, lsp.ErrExitWithoutShutdown) {
+		return &command.ExitStatus{Code: 1}
+	}
 	if err != nil {
 		return couldNotCheck("the language server stopped", err)
 	}
 	return nil
 }
 
-// stdio is stdin and stdout as one stream. Closing it closes neither.
+// stdio is stdin, read through a pipe, and stdout as one stream. Closing it closes the pipe, which ends a read that
+// is waiting on stdin, and leaves the process's stdin and stdout open.
 type stdio struct {
-	io.Reader
+	reader *io.PipeReader
 	io.Writer
 }
 
-// Close does nothing, so the process's stdin and stdout stay open
-func (stdio) Close() error {
-	return nil
+// Read reads stdin through the pipe
+func (s stdio) Read(p []byte) (int, error) {
+	return s.reader.Read(p)
+}
+
+// Close closes the pipe
+func (s stdio) Close() error {
+	return s.reader.Close()
 }

@@ -3,13 +3,16 @@ package lsp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode/utf16"
 
 	nginxconfig "github.com/dokku/nginx-config-parser"
@@ -22,6 +25,12 @@ import (
 
 // Source is the source named on every diagnostic
 const Source = "nginx-config-validator"
+
+// MaxDiagnostics is the most diagnostics published for one file. A last diagnostic says how many more were left out.
+const MaxDiagnostics = 1000
+
+// ErrExitWithoutShutdown is returned by Serve when the client sent exit without a shutdown request first
+var ErrExitWithoutShutdown = errors.New("the client sent exit without shutdown")
 
 // Options configure how the server checks each open file
 type Options struct {
@@ -38,40 +47,109 @@ type Options struct {
 	Version string
 }
 
-// Server answers one client
-type Server struct {
-	options   Options
-	overlay   *Overlay
-	conn      jsonrpc2.Conn
-	mu        sync.Mutex
-	texts     map[uri.URI]string
-	published map[uri.URI][]uri.URI
+// document is an open document: its version, and its text unless changes could not be applied, in which case its
+// checks read the file from disk
+type document struct {
+	version int32
+	text    *string
 }
 
-// Serve runs a server over a stream, usually stdin and stdout, until the client sends exit or closes the stream. The
-// overlay serves the open files and reads everything else, including includes, from its base filesystem.
+// Server answers one client. Handlers only record each document's latest text; a worker checks documents one at a
+// time, cancels a check when its document changes, and drops results for versions that are no longer current.
+type Server struct {
+	options Options
+	overlay *Overlay
+	conn    jsonrpc2.Conn
+
+	mu       sync.Mutex
+	docs     map[uri.URI]*document
+	findings map[uri.URI]map[uri.URI][]protocol.Diagnostic
+	pending  []uri.URI
+	queued   map[uri.URI]bool
+	running  uri.URI
+	cancel   context.CancelFunc
+	wake     chan struct{}
+	stopped  bool
+	shutdown bool
+	exited   bool
+}
+
+// Serve runs a server over a stream, usually stdin and stdout, until the client sends exit, the stream ends or ctx
+// is done. overlay serves the open files and reads everything else, including includes, from its base filesystem. It
+// returns ErrExitWithoutShutdown when the client sent exit without shutdown.
 func Serve(ctx context.Context, stream io.ReadWriteCloser, overlay *Overlay, options Options) error {
-	s := &Server{options: options, overlay: overlay, texts: map[uri.URI]string{}, published: map[uri.URI][]uri.URI{}}
+	s := &Server{
+		options:  options,
+		overlay:  overlay,
+		docs:     map[uri.URI]*document{},
+		findings: map[uri.URI]map[uri.URI][]protocol.Diagnostic{},
+		queued:   map[uri.URI]bool{},
+		wake:     make(chan struct{}, 1),
+	}
 	s.conn = jsonrpc2.NewConn(jsonrpc2.NewStream(stream))
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		s.work(ctx)
+	}()
 	s.conn.Go(ctx, s.handle)
 	select {
 	case <-s.conn.Done():
 	case <-ctx.Done():
 		_ = s.conn.Close()
 	}
+	s.stop()
+	<-workerDone
+
+	s.mu.Lock()
+	exited, shutdown := s.exited, s.shutdown
+	s.mu.Unlock()
+	if exited && !shutdown {
+		return ErrExitWithoutShutdown
+	}
+	if exited {
+		return nil
+	}
 	return s.conn.Err()
 }
 
-// handle answers one request or notification
+// handle answers one request or notification. jsonrpc2 ends the connection when a notification's handler fails, so a
+// failed notification is reported to the client with window/logMessage and dropped instead.
 func (s *Server) handle(ctx context.Context, req *jsonrpc2.Request) (any, error) {
+	result, err := s.dispatch(ctx, req)
+	if err != nil && !req.IsCall() {
+		s.logMessage(ctx, protocol.MessageTypeError, fmt.Sprintf("%s: %v", req.Method(), err))
+		return nil, nil
+	}
+	return result, err
+}
+
+// logMessage sends a message to the client's log. A message that cannot be sent is dropped.
+func (s *Server) logMessage(ctx context.Context, kind protocol.MessageType, message string) {
+	_ = s.conn.Notify(ctx, protocol.MethodWindowLogMessage, &protocol.LogMessageParams{
+		Type:    kind,
+		Message: strings.ToValidUTF8(message, "\uFFFD"),
+	})
+}
+
+// dispatch answers one request or notification by its method
+func (s *Server) dispatch(ctx context.Context, req *jsonrpc2.Request) (any, error) {
 	switch req.Method() {
 	case protocol.MethodInitialize:
 		return s.initialize(), nil
 	case protocol.MethodInitialized:
 		return nil, nil
 	case protocol.MethodShutdown:
+		s.mu.Lock()
+		s.shutdown = true
+		s.mu.Unlock()
+		s.stop()
 		return nil, nil
 	case protocol.MethodExit:
+		s.mu.Lock()
+		s.exited = true
+		s.mu.Unlock()
+		s.stop()
 		go func() { _ = s.conn.Close() }()
 		return nil, nil
 	case protocol.MethodTextDocumentDidOpen:
@@ -79,28 +157,35 @@ func (s *Server) handle(ctx context.Context, req *jsonrpc2.Request) (any, error)
 		if err := jsonrpc2.DefaultCodec.Unmarshal(req.Params(), &params); err != nil {
 			return nil, invalidParams(err)
 		}
-		return nil, s.update(ctx, params.TextDocument.URI, &params.TextDocument.Text)
+		text := params.TextDocument.Text
+		return nil, s.update(params.TextDocument.URI, &params.TextDocument.Version, &text, false)
 	case protocol.MethodTextDocumentDidChange:
 		var params protocol.DidChangeTextDocumentParams
 		if err := jsonrpc2.DefaultCodec.Unmarshal(req.Params(), &params); err != nil {
 			return nil, invalidParams(err)
 		}
 		var text *string
+		partial := false
 		for _, change := range params.ContentChanges {
-			if whole, ok := change.(*protocol.TextDocumentContentChangeWholeDocument); ok {
-				text = &whole.Text
+			switch c := change.(type) {
+			case *protocol.TextDocumentContentChangeWholeDocument:
+				whole := c.Text
+				text = &whole
+				partial = false
+			case *protocol.TextDocumentContentChangePartial:
+				partial = true
 			}
 		}
-		if text == nil {
-			return nil, nil
+		if partial {
+			s.logMessage(ctx, protocol.MessageTypeWarning, fmt.Sprintf("%s: a change to part of the document cannot be applied, so it is checked as saved on disk", params.TextDocument.URI))
 		}
-		return nil, s.update(ctx, params.TextDocument.URI, text)
+		return nil, s.update(params.TextDocument.URI, &params.TextDocument.Version, text, partial)
 	case protocol.MethodTextDocumentDidSave:
 		var params protocol.DidSaveTextDocumentParams
 		if err := jsonrpc2.DefaultCodec.Unmarshal(req.Params(), &params); err != nil {
 			return nil, invalidParams(err)
 		}
-		return nil, s.update(ctx, params.TextDocument.URI, params.Text)
+		return nil, s.update(params.TextDocument.URI, nil, params.Text, false)
 	case protocol.MethodTextDocumentDidClose:
 		var params protocol.DidCloseTextDocumentParams
 		if err := jsonrpc2.DefaultCodec.Unmarshal(req.Params(), &params); err != nil {
@@ -139,26 +224,59 @@ func (s *Server) initialize() *protocol.InitializeResult {
 	}
 }
 
-// update stores a document's text, when given, and checks it
-func (s *Server) update(ctx context.Context, doc uri.URI, text *string) error {
+// update records a document's version and text, when given, and queues a check of it. With fromDisk, the document's
+// text is dropped and its checks read the file from disk.
+func (s *Server) update(doc uri.URI, version *int32, text *string, fromDisk bool) error {
 	if !doc.IsFile() {
 		return nil
 	}
-	file := doc.FsPath()
-	name, err := nginxconfig.FSPath(file)
+	name, err := nginxconfig.FSPath(doc.FsPath())
 	if err != nil {
-		return s.publishError(ctx, doc, file, err)
+		return err
 	}
+
 	s.mu.Lock()
-	if text != nil {
-		s.texts[doc] = *text
+	defer s.mu.Unlock()
+	d := s.docs[doc]
+	if d == nil {
+		d = &document{}
+		s.docs[doc] = d
+	}
+	if version != nil {
+		d.version = *version
+	}
+	switch {
+	case fromDisk:
+		d.text = nil
+		s.overlay.Delete(name)
+	case text != nil:
+		d.text = text
 		s.overlay.Set(name, []byte(*text))
 	}
-	s.mu.Unlock()
-	return s.check(ctx, doc, file)
+	s.enqueueLocked(doc)
+	return nil
 }
 
-// close stops serving a document's text and clears the diagnostics its check published
+// enqueueLocked queues a check of a document, cancelling its running check. The caller holds s.mu.
+func (s *Server) enqueueLocked(doc uri.URI) {
+	if s.stopped {
+		return
+	}
+	if s.running == doc && s.cancel != nil {
+		s.cancel()
+	}
+	if !s.queued[doc] {
+		s.queued[doc] = true
+		s.pending = append(s.pending, doc)
+	}
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// close stops serving a document's text, drops its queued check and republishes the files its checks published to
+// without its findings
 func (s *Server) close(ctx context.Context, doc uri.URI) error {
 	if !doc.IsFile() {
 		return nil
@@ -167,20 +285,110 @@ func (s *Server) close(ctx context.Context, doc uri.URI) error {
 		s.overlay.Delete(name)
 	}
 	s.mu.Lock()
-	delete(s.texts, doc)
-	previous := s.published[doc]
-	delete(s.published, doc)
-	s.mu.Unlock()
-	for _, target := range previous {
-		if err := s.notify(ctx, target, []protocol.Diagnostic{}); err != nil {
-			return err
+	delete(s.docs, doc)
+	if s.running == doc && s.cancel != nil {
+		s.cancel()
+	}
+	if s.queued[doc] {
+		delete(s.queued, doc)
+		for i, queued := range s.pending {
+			if queued == doc {
+				s.pending = append(s.pending[:i], s.pending[i+1:]...)
+				break
+			}
 		}
 	}
-	return nil
+	targets := []uri.URI{}
+	for target, byDoc := range s.findings {
+		if _, ok := byDoc[doc]; ok {
+			delete(byDoc, doc)
+			targets = append(targets, target)
+		}
+	}
+	s.mu.Unlock()
+	return s.republish(ctx, targets, newLineLengths(s.texts()))
 }
 
-// check checks a document and publishes its findings, each on the file it is in
-func (s *Server) check(ctx context.Context, doc uri.URI, file string) error {
+// stop stops the worker: it takes no more checks and cancels the running one
+func (s *Server) stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopped = true
+	s.pending = nil
+	s.queued = map[uri.URI]bool{}
+	if s.cancel != nil {
+		s.cancel()
+	}
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// beforeCheck and afterCheck are called by the worker around each check, for tests
+var beforeCheck, afterCheck func(doc uri.URI, version int32)
+
+// work checks queued documents one at a time until the server stops
+func (s *Server) work(ctx context.Context) {
+	for {
+		s.mu.Lock()
+		for len(s.pending) == 0 && !s.stopped {
+			s.mu.Unlock()
+			select {
+			case <-s.wake:
+			case <-ctx.Done():
+				return
+			}
+			s.mu.Lock()
+		}
+		if s.stopped {
+			s.mu.Unlock()
+			return
+		}
+		doc := s.pending[0]
+		s.pending = s.pending[1:]
+		delete(s.queued, doc)
+		d := s.docs[doc]
+		if d == nil {
+			s.mu.Unlock()
+			continue
+		}
+		version := d.version
+		checkCtx, cancel := context.WithCancel(ctx)
+		s.running, s.cancel = doc, cancel
+		s.mu.Unlock()
+
+		if beforeCheck != nil {
+			beforeCheck(doc, version)
+		}
+		s.checkSafely(checkCtx, doc, version)
+		if afterCheck != nil {
+			afterCheck(doc, version)
+		}
+
+		cancel()
+		s.mu.Lock()
+		s.running, s.cancel = "", nil
+		s.mu.Unlock()
+	}
+}
+
+// checkSafely checks a document, logging a panic instead of ending the process
+func (s *Server) checkSafely(ctx context.Context, doc uri.URI, version int32) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.logMessage(context.Background(), protocol.MessageTypeError, fmt.Sprintf("%s: the check failed: %v", doc, r))
+		}
+	}()
+	if err := s.check(ctx, doc, version); err != nil {
+		s.logMessage(context.Background(), protocol.MessageTypeError, fmt.Sprintf("%s: %v", doc, err))
+	}
+}
+
+// check checks a document and publishes its findings, each on the file it is in, unless the check was cancelled or
+// the document changed while it ran
+func (s *Server) check(ctx context.Context, doc uri.URI, version int32) error {
+	file := doc.FsPath()
 	confRoot := s.options.ConfRoot
 	if confRoot == "" {
 		confRoot = filepath.Dir(file)
@@ -190,94 +398,131 @@ func (s *Server) check(ctx context.Context, doc uri.URI, file string) error {
 		contextName = "main"
 	}
 	report, err := validator.Check(ctx, validator.Input{FS: s.overlay, Entry: file, Context: contextName, ConfRoot: confRoot}, s.options.Policy)
+	if ctx.Err() != nil {
+		return nil
+	}
+
+	lengths := newLineLengths(s.texts())
+	byFile := map[string][]protocol.Diagnostic{file: {}}
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil
+		target, line := errorLocation(err.Error(), file)
+		byFile[target] = append(byFile[target], diagnostic(line, lengths.get(target, line), protocol.DiagnosticSeverityError, "", "", err.Error()))
+	} else {
+		for _, f := range report.Findings {
+			severity := protocol.DiagnosticSeverityWarning
+			if f.Action == policy.ActionRefuse {
+				severity = protocol.DiagnosticSeverityError
+			}
+			byFile[f.File] = append(byFile[f.File], diagnostic(f.Line, lengths.get(f.File, f.Line), severity, f.RuleID, f.DocsURL, f.Message))
 		}
-		return s.publishError(ctx, doc, file, err)
 	}
 
-	byFile := map[string][]protocol.Diagnostic{file: {}}
-	order := []string{file}
-	for _, f := range report.Findings {
-		if _, ok := byFile[f.File]; !ok {
-			order = append(order, f.File)
-		}
-		severity := protocol.DiagnosticSeverityWarning
-		if f.Action == policy.ActionRefuse {
-			severity = protocol.DiagnosticSeverityError
-		}
-		byFile[f.File] = append(byFile[f.File], s.diagnostic(f.Line, f.File, severity, f.RuleID, f.DocsURL, f.Message))
-	}
-	return s.publishAll(ctx, doc, byFile, order)
-}
-
-// publishError publishes an error that stopped a check, on the file and line it names, or on the document's first line
-func (s *Server) publishError(ctx context.Context, doc uri.URI, file string, err error) error {
-	target, line := errorLocation(err.Error(), file)
-	byFile := map[string][]protocol.Diagnostic{file: {}}
-	byFile[target] = []protocol.Diagnostic{s.diagnostic(line, target, protocol.DiagnosticSeverityError, "", "", err.Error())}
-	order := []string{file}
-	if target != file {
-		order = append(order, target)
-	}
-	return s.publishAll(ctx, doc, byFile, order)
-}
-
-// publishAll publishes a document's check: diagnostics for each file in order, and empty diagnostics for the files
-// the document's previous check published to and this one does not
-func (s *Server) publishAll(ctx context.Context, doc uri.URI, byFile map[string][]protocol.Diagnostic, order []string) error {
-	targets := make([]uri.URI, 0, len(order))
-	current := map[uri.URI]bool{}
-	for _, file := range order {
-		target := uri.File(file)
-		targets = append(targets, target)
-		current[target] = true
-	}
 	s.mu.Lock()
-	previous := s.published[doc]
-	s.published[doc] = targets
-	s.mu.Unlock()
-
-	for i, file := range order {
-		if err := s.notify(ctx, targets[i], byFile[file]); err != nil {
-			return err
+	d := s.docs[doc]
+	if d == nil || d.version != version || s.queued[doc] || s.stopped {
+		s.mu.Unlock()
+		return nil
+	}
+	targets := []uri.URI{}
+	current := map[uri.URI]bool{}
+	for f, diagnostics := range byFile {
+		target := uri.File(f)
+		current[target] = true
+		targets = append(targets, target)
+		if s.findings[target] == nil {
+			s.findings[target] = map[uri.URI][]protocol.Diagnostic{}
+		}
+		s.findings[target][doc] = diagnostics
+	}
+	for target, byDoc := range s.findings {
+		if _, ok := byDoc[doc]; ok && !current[target] {
+			delete(byDoc, doc)
+			targets = append(targets, target)
 		}
 	}
-	for _, target := range previous {
-		if !current[target] {
-			if err := s.notify(ctx, target, []protocol.Diagnostic{}); err != nil {
-				return err
+	s.mu.Unlock()
+	return s.republish(ctx, targets, lengths)
+}
+
+// texts returns a snapshot of the open documents' texts
+func (s *Server) texts() map[uri.URI]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	texts := make(map[uri.URI]string, len(s.docs))
+	for doc, d := range s.docs {
+		if d.text != nil {
+			texts[doc] = *d.text
+		}
+	}
+	return texts
+}
+
+// republish publishes, for each target file, the findings every open document's latest check put on it, at most
+// MaxDiagnostics of them
+func (s *Server) republish(ctx context.Context, targets []uri.URI, lengths *lineLengths) error {
+	sort.Slice(targets, func(i, j int) bool { return targets[i] < targets[j] })
+	var first error
+	for _, target := range targets {
+		s.mu.Lock()
+		docs := make([]uri.URI, 0, len(s.findings[target]))
+		for doc := range s.findings[target] {
+			docs = append(docs, doc)
+		}
+		sort.Slice(docs, func(i, j int) bool { return docs[i] < docs[j] })
+		diagnostics := []protocol.Diagnostic{}
+		seen := map[string]bool{}
+		left := 0
+		for _, doc := range docs {
+			for _, d := range s.findings[target][doc] {
+				key := fmt.Sprintf("%d\x00%v\x00%v", d.Range.Start.Line, d.Code, d.Message)
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				if len(diagnostics) >= MaxDiagnostics {
+					left++
+					continue
+				}
+				diagnostics = append(diagnostics, d)
 			}
 		}
+		if len(s.findings[target]) == 0 {
+			delete(s.findings, target)
+		}
+		params := &protocol.PublishDiagnosticsParams{URI: target}
+		if d := s.docs[target]; d != nil {
+			params.Version = protocol.NewOptional(d.version)
+		}
+		s.mu.Unlock()
+
+		if left > 0 {
+			diagnostics = append(diagnostics, diagnostic(1, lengths.get(target.FsPath(), 1), protocol.DiagnosticSeverityWarning, "", "", fmt.Sprintf("%d more findings in this file are not shown", left)))
+		}
+		params.Diagnostics = diagnostics
+		if err := s.conn.Notify(ctx, protocol.MethodTextDocumentPublishDiagnostics, params); err != nil && first == nil {
+			first = err
+		}
 	}
-	return nil
+	return first
 }
 
-// notify sends one publishDiagnostics notification
-func (s *Server) notify(ctx context.Context, target uri.URI, diagnostics []protocol.Diagnostic) error {
-	if diagnostics == nil {
-		diagnostics = []protocol.Diagnostic{}
-	}
-	return s.conn.Notify(ctx, protocol.MethodTextDocumentPublishDiagnostics, &protocol.PublishDiagnosticsParams{URI: target, Diagnostics: diagnostics})
-}
-
-// diagnostic builds a diagnostic that covers a whole 1-based line of a file, or the first line when line is 0
-func (s *Server) diagnostic(line int, file string, severity protocol.DiagnosticSeverity, ruleID string, docsURL string, message string) protocol.Diagnostic {
+// diagnostic builds a diagnostic that covers a 1-based line of a file, or the first line when line is 0, up to the
+// line's length in UTF-16 code units. Strings are made valid UTF-8, since the client connection refuses anything else.
+func diagnostic(line int, length uint32, severity protocol.DiagnosticSeverity, ruleID string, docsURL string, message string) protocol.Diagnostic {
 	if line < 1 {
 		line = 1
 	}
 	d := protocol.Diagnostic{
 		Range: protocol.Range{
 			Start: protocol.Position{Line: uint32(line - 1)},
-			End:   protocol.Position{Line: uint32(line - 1), Character: s.lineLength(file, line)},
+			End:   protocol.Position{Line: uint32(line - 1), Character: length},
 		},
 		Severity: severity,
 		Source:   protocol.NewOptional(Source),
-		Message:  protocol.String(message),
+		Message:  protocol.String(strings.ToValidUTF8(message, "\uFFFD")),
 	}
 	if ruleID != "" {
-		d.Code = protocol.String(ruleID)
+		d.Code = protocol.String(strings.ToValidUTF8(ruleID, "\uFFFD"))
 	}
 	if docsURL != "" {
 		if href, err := uri.Parse(docsURL); err == nil {
@@ -287,37 +532,62 @@ func (s *Server) diagnostic(line int, file string, severity protocol.DiagnosticS
 	return d
 }
 
-// lineLength returns the length in UTF-16 code units of a 1-based line of an open document, or 0 when the file is
-// not open, in which case the client shows the diagnostic at the start of the line
-func (s *Server) lineLength(file string, line int) uint32 {
-	if file == "" {
-		return 0
-	}
-	s.mu.Lock()
-	text, ok := s.texts[uri.File(file)]
-	s.mu.Unlock()
-	if !ok {
-		return 0
-	}
-	lines := strings.Split(text, "\n")
-	if line > len(lines) {
-		return 0
-	}
-	return uint32(len(utf16.Encode([]rune(strings.TrimSuffix(lines[line-1], "\r")))))
+// lineLengths are the line lengths of open documents, each computed once
+type lineLengths struct {
+	texts map[uri.URI]string
+	files map[string][]uint32
 }
 
-// errorLocationPattern matches the file and line an error message starts with
-var errorLocationPattern = regexp.MustCompile(`^(/[^:\n]*):(\d+): `)
+// newLineLengths returns line lengths for a snapshot of the open documents' texts
+func newLineLengths(texts map[uri.URI]string) *lineLengths {
+	return &lineLengths{texts: texts, files: map[string][]uint32{}}
+}
 
-// errorLocation returns the file and 1-based line an error names at its start, or the entry file's first line
+// lineSplits counts how many times a document's text is split into lines, for tests
+var lineSplits atomic.Int64
+
+// get returns the length in UTF-16 code units of a 1-based line of an open document, or 0 when the file is not open,
+// in which case the client shows the diagnostic at the start of the line
+func (l *lineLengths) get(file string, line int) uint32 {
+	lengths, ok := l.files[file]
+	if !ok {
+		if text, open := l.texts[uri.File(file)]; open {
+			lineSplits.Add(1)
+			for _, part := range strings.Split(text, "\n") {
+				lengths = append(lengths, uint32(len(utf16.Encode([]rune(strings.TrimSuffix(part, "\r"))))))
+			}
+		}
+		l.files[file] = lengths
+	}
+	if line < 1 || line > len(lengths) {
+		return 0
+	}
+	return lengths[line-1]
+}
+
+// errorLocationPatterns match the file and line an error names: at its start as "FILE:LINE: ", at its end as
+// "at FILE:LINE", or at its end as "at FILE" for the file's first line
+var errorLocationPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`^(/.*?):(\d+): `),
+	regexp.MustCompile(` at (/.*):(\d+)$`),
+	regexp.MustCompile(` at (/.*)()$`),
+}
+
+// errorLocation returns the file and 1-based line an error names, or the entry file's first line
 func errorLocation(message string, entry string) (string, int) {
-	m := errorLocationPattern.FindStringSubmatch(message)
-	if m == nil {
-		return entry, 1
+	for _, pattern := range errorLocationPatterns {
+		m := pattern.FindStringSubmatch(message)
+		if m == nil {
+			continue
+		}
+		if m[2] == "" {
+			return m[1], 1
+		}
+		line, err := strconv.Atoi(m[2])
+		if err != nil {
+			return entry, 1
+		}
+		return m[1], line
 	}
-	line, err := strconv.Atoi(m[2])
-	if err != nil {
-		return entry, 1
-	}
-	return m[1], line
+	return entry, 1
 }

@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"net"
 	"os"
@@ -20,6 +21,9 @@ import (
 type client struct {
 	conn        jsonrpc2.Conn
 	diagnostics chan *protocol.PublishDiagnosticsParams
+	logs        chan string
+	done        chan error
+	held        map[uri.URI][]*protocol.PublishDiagnosticsParams
 }
 
 // startServer starts a server with a policy read from text, and returns the editor end of its connection
@@ -32,27 +36,42 @@ func startServer(t *testing.T, policyText string, options Options) *client {
 	options.Policy = p
 	serverEnd, clientEnd := net.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
+	c := &client{
+		diagnostics: make(chan *protocol.PublishDiagnosticsParams, 64),
+		logs:        make(chan string, 64),
+		done:        make(chan error, 1),
+		held:        map[uri.URI][]*protocol.PublishDiagnosticsParams{},
+	}
 	go func() {
-		done <- Serve(ctx, serverEnd, NewOverlay(os.DirFS("/").(fs.ReadLinkFS)), options)
+		c.done <- Serve(ctx, serverEnd, NewOverlay(os.DirFS("/").(fs.ReadLinkFS)), options)
 	}()
 
-	c := &client{diagnostics: make(chan *protocol.PublishDiagnosticsParams, 16)}
 	c.conn = jsonrpc2.NewConn(jsonrpc2.NewStream(clientEnd))
 	c.conn.Go(ctx, func(ctx context.Context, req *jsonrpc2.Request) (any, error) {
-		if req.Method() == protocol.MethodTextDocumentPublishDiagnostics {
+		switch req.Method() {
+		case protocol.MethodTextDocumentPublishDiagnostics:
 			var params protocol.PublishDiagnosticsParams
 			if err := jsonrpc2.DefaultCodec.Unmarshal(req.Params(), &params); err != nil {
 				return nil, err
 			}
 			c.diagnostics <- &params
+		case protocol.MethodWindowLogMessage:
+			var params protocol.LogMessageParams
+			if err := jsonrpc2.DefaultCodec.Unmarshal(req.Params(), &params); err != nil {
+				return nil, err
+			}
+			c.logs <- params.Message
 		}
 		return nil, nil
 	})
 	t.Cleanup(func() {
 		cancel()
 		_ = c.conn.Close()
-		<-done
+		select {
+		case <-c.done:
+		case <-time.After(10 * time.Second):
+			t.Error("the server did not stop")
+		}
 	})
 
 	var result protocol.InitializeResult
@@ -65,10 +84,55 @@ func startServer(t *testing.T, policyText string, options Options) *client {
 	return c
 }
 
-// next returns the next diagnostics published for a file
+// open sends didOpen for a file with text
+func (c *client) open(t *testing.T, file string, version int32, text string) {
+	t.Helper()
+	if err := c.conn.Notify(context.Background(), protocol.MethodTextDocumentDidOpen, &protocol.DidOpenTextDocumentParams{
+		TextDocument: protocol.TextDocumentItem{URI: uri.File(file), LanguageID: "nginx", Version: version, Text: text},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// change sends didChange for a file with its whole new text
+func (c *client) change(t *testing.T, file string, version int32, text string) {
+	t.Helper()
+	if err := c.conn.Notify(context.Background(), protocol.MethodTextDocumentDidChange, &protocol.DidChangeTextDocumentParams{
+		TextDocument:   protocol.VersionedTextDocumentIdentifier{TextDocumentIdentifier: protocol.TextDocumentIdentifier{URI: uri.File(file)}, Version: version},
+		ContentChanges: []protocol.TextDocumentContentChangeEvent{&protocol.TextDocumentContentChangeWholeDocument{Text: text}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// closeFile sends didClose for a file
+func (c *client) closeFile(t *testing.T, file string) {
+	t.Helper()
+	if err := c.conn.Notify(context.Background(), protocol.MethodTextDocumentDidClose, &protocol.DidCloseTextDocumentParams{
+		TextDocument: protocol.TextDocumentIdentifier{URI: uri.File(file)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// answers fails the test unless the server still answers a request
+func (c *client) answers(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := c.conn.Call(ctx, "nginx-config-validator/none", nil, nil); err == nil || !strings.Contains(err.Error(), "method not found") {
+		t.Fatalf("the server did not answer a request: %v", err)
+	}
+}
+
+// next returns the next diagnostics published for a file, keeping those published for other files for later calls
 func (c *client) next(t *testing.T, file string) []protocol.Diagnostic {
 	t.Helper()
 	want := uri.File(file)
+	if held := c.held[want]; len(held) > 0 {
+		c.held[want] = held[1:]
+		return held[0].Diagnostics
+	}
 	timeout := time.After(10 * time.Second)
 	for {
 		select {
@@ -76,6 +140,7 @@ func (c *client) next(t *testing.T, file string) []protocol.Diagnostic {
 			if params.URI == want {
 				return params.Diagnostics
 			}
+			c.held[params.URI] = append(c.held[params.URI], params)
 		case <-timeout:
 			t.Fatalf("no diagnostics for %s", file)
 		}
@@ -124,25 +189,13 @@ func TestUnsavedBufferInResolveMode(t *testing.T) {
 	for _, mode := range []string{"resolve", "lexical"} {
 		t.Run(mode, func(t *testing.T) {
 			c := startServer(t, "version: 1\npaths:\n  check: "+mode+"\n  serve: ["+allowed+"]\n", Options{Context: "server"})
-			ctx := context.Background()
-			doc := uri.File(file)
-
-			if err := c.conn.Notify(ctx, protocol.MethodTextDocumentDidOpen, &protocol.DidOpenTextDocumentParams{
-				TextDocument: protocol.TextDocumentItem{URI: doc, LanguageID: "nginx", Version: 1, Text: "root " + allowed + ";\n"},
-			}); err != nil {
-				t.Fatal(err)
-			}
+			c.open(t, file, 1, "root "+allowed+";\n")
 			if got := c.next(t, file); len(got) != 0 {
 				t.Fatalf("the saved text has diagnostics: %v", codes(got))
 			}
 
 			unsaved := "# unsaved\nroot " + filepath.Join(allowed, "link") + ";\n"
-			if err := c.conn.Notify(ctx, protocol.MethodTextDocumentDidChange, &protocol.DidChangeTextDocumentParams{
-				TextDocument:   protocol.VersionedTextDocumentIdentifier{TextDocumentIdentifier: protocol.TextDocumentIdentifier{URI: doc}, Version: 2},
-				ContentChanges: []protocol.TextDocumentContentChangeEvent{&protocol.TextDocumentContentChangeWholeDocument{Text: unsaved}},
-			}); err != nil {
-				t.Fatal(err)
-			}
+			c.change(t, file, 2, unsaved)
 			got := c.next(t, file)
 			if mode == "lexical" {
 				if len(got) != 0 {
@@ -171,11 +224,7 @@ func TestUnsavedBufferInResolveMode(t *testing.T) {
 				t.Fatal("the test wrote the unsaved text to disk")
 			}
 
-			if err := c.conn.Notify(ctx, protocol.MethodTextDocumentDidClose, &protocol.DidCloseTextDocumentParams{
-				TextDocument: protocol.TextDocumentIdentifier{URI: doc},
-			}); err != nil {
-				t.Fatal(err)
-			}
+			c.closeFile(t, file)
 			if got := c.next(t, file); len(got) != 0 {
 				t.Errorf("closing the file left diagnostics: %v", codes(got))
 			}
@@ -191,14 +240,7 @@ func TestIncludedFileFindingsAndErrors(t *testing.T) {
 	included := writeFile(t, filepath.Join(dir, "conf.d", "inc.conf"), "\nroot /etc;\n")
 	file := writeFile(t, filepath.Join(dir, "app.conf"), "include conf.d/*.conf;\n")
 	c := startServer(t, "version: 1\npaths:\n  include: ["+filepath.Join(dir, "conf.d")+"]\n  serve: [/srv]\n", Options{Context: "server"})
-	ctx := context.Background()
-	doc := uri.File(file)
-
-	if err := c.conn.Notify(ctx, protocol.MethodTextDocumentDidOpen, &protocol.DidOpenTextDocumentParams{
-		TextDocument: protocol.TextDocumentItem{URI: doc, Version: 1, Text: "include conf.d/*.conf;\n"},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	c.open(t, file, 1, "include conf.d/*.conf;\n")
 	if got := c.next(t, file); len(got) != 0 {
 		t.Fatalf("the document has diagnostics: %v", codes(got))
 	}
@@ -207,15 +249,13 @@ func TestIncludedFileFindingsAndErrors(t *testing.T) {
 		t.Fatalf("included file diagnostics = %v, want serve-path on line 2", codes(got))
 	}
 
-	if err := c.conn.Notify(ctx, protocol.MethodTextDocumentDidChange, &protocol.DidChangeTextDocumentParams{
-		TextDocument:   protocol.VersionedTextDocumentIdentifier{TextDocumentIdentifier: protocol.TextDocumentIdentifier{URI: doc}, Version: 2},
-		ContentChanges: []protocol.TextDocumentContentChangeEvent{&protocol.TextDocumentContentChangeWholeDocument{Text: "\n\nlisten 80\n"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	c.change(t, file, 2, "\n\nlisten 80\n")
 	got = c.next(t, file)
 	if len(got) != 1 || codes(got)[0] != "" || got[0].Severity != protocol.DiagnosticSeverityError {
 		t.Fatalf("a parse error gave %v", codes(got))
+	}
+	if got[0].Range.Start.Line != 3 {
+		t.Errorf("the parse error is on line %d, want line 4, where the file ends: %v", got[0].Range.Start.Line+1, got[0].Message)
 	}
 	if got := c.next(t, included); len(got) != 0 {
 		t.Errorf("the included file kept its diagnostics after the include was removed: %v", codes(got))
@@ -230,11 +270,215 @@ func TestErrorLocation(t *testing.T) {
 	}{
 		"names a line":  {"/etc/nginx/a.conf:12: unexpected end of file", "/etc/nginx/a.conf", 12},
 		"names no line": {"the config reads more than 10 files", "/entry.conf", 1},
+		"colon in path": {"/etc/nginx/a:b.conf:4: unexpected end of file", "/etc/nginx/a:b.conf", 4},
+		"nested":        {"includes are nested more than 10 deep at /etc/nginx/a.conf:7", "/etc/nginx/a.conf", 7},
+		"cycle":         {"include cycle at /etc/nginx/a.conf", "/etc/nginx/a.conf", 1},
 	}
 	for name, tc := range cases {
 		file, line := errorLocation(tc.message, "/entry.conf")
 		if file != tc.file || line != tc.line {
 			t.Errorf("%s: got %s:%d, want %s:%d", name, file, line, tc.file, tc.line)
 		}
+	}
+}
+
+// tempDir returns a temporary directory with symlinks resolved
+func tempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestInvalidUTF8KeepsServerRunning(t *testing.T) {
+	dir := tempDir(t)
+	writeFile(t, filepath.Join(dir, "conf.d", "a.conf"), "root /var/www/\xff\xfe;\n")
+	file := writeFile(t, filepath.Join(dir, "app.conf"), "include conf.d/*.conf;\n")
+	c := startServer(t, "version: 1\npaths:\n  include: ["+filepath.Join(dir, "conf.d")+"]\n  serve: [/srv]\n", Options{Context: "server"})
+
+	c.open(t, file, 1, "include conf.d/*.conf;\n")
+	got := c.next(t, filepath.Join(dir, "conf.d", "a.conf"))
+	if len(got) != 1 || !strings.Contains(fmt.Sprint(got[0].Message), "\uFFFD") {
+		t.Fatalf("diagnostics = %v, want one with the invalid bytes replaced", got)
+	}
+	c.answers(t)
+}
+
+func TestBadNotificationsKeepServerRunning(t *testing.T) {
+	c := startServer(t, "version: 1\n", Options{})
+	ctx := context.Background()
+	if err := c.conn.Notify(ctx, protocol.MethodTextDocumentDidOpen, jsonrpc2.RawMessage(`{"textDocument":42}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.conn.Notify(ctx, protocol.MethodTextDocumentDidChange, nil); err != nil {
+		t.Fatal(err)
+	}
+	c.answers(t)
+	select {
+	case message := <-c.logs:
+		if !strings.Contains(message, protocol.MethodTextDocumentDidOpen) {
+			t.Errorf("log message = %q", message)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the bad notification was not logged")
+	}
+}
+
+func TestLargeFileChecksInLinearTime(t *testing.T) {
+	dir := tempDir(t)
+	text := strings.Repeat("root /x;\n", 3000)
+	file := writeFile(t, filepath.Join(dir, "app.conf"), text)
+	c := startServer(t, "version: 1\npaths:\n  serve: [/srv]\n", Options{Context: "server"})
+
+	before := lineSplits.Load()
+	c.open(t, file, 1, text)
+	got := c.next(t, file)
+	if splits := lineSplits.Load() - before; splits != 1 {
+		t.Errorf("the document was split into lines %d times in one check, want once", splits)
+	}
+	if len(got) != MaxDiagnostics+1 {
+		t.Fatalf("got %d diagnostics, want %d and a last one for the rest", len(got), MaxDiagnostics+1)
+	}
+	if last := fmt.Sprint(got[MaxDiagnostics].Message); last != "2000 more findings in this file are not shown" {
+		t.Errorf("last diagnostic = %q", last)
+	}
+}
+
+func TestShutdownAndExit(t *testing.T) {
+	cases := map[string]struct {
+		shutdown bool
+		want     error
+	}{
+		"shutdown then exit":    {true, nil},
+		"exit without shutdown": {false, ErrExitWithoutShutdown},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			c := startServer(t, "version: 1\n", Options{})
+			ctx := context.Background()
+			if tc.shutdown {
+				if _, err := c.conn.Call(ctx, protocol.MethodShutdown, nil, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := c.conn.Notify(ctx, protocol.MethodExit, nil); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-c.done:
+				if err != tc.want {
+					t.Errorf("Serve returned %v, want %v", err, tc.want)
+				}
+				c.done <- err
+			case <-time.After(5 * time.Second):
+				t.Fatal("Serve did not return after exit while the stream stayed open")
+			}
+		})
+	}
+}
+
+func TestSharedIncludedFile(t *testing.T) {
+	dir := tempDir(t)
+	included := writeFile(t, filepath.Join(dir, "conf.d", "inc.conf"), "root /etc;\n")
+	file := writeFile(t, filepath.Join(dir, "main.conf"), "include conf.d/*.conf;\n")
+	c := startServer(t, "version: 1\npaths:\n  include: ["+filepath.Join(dir, "conf.d")+"]\n  serve: [/srv]\n", Options{Context: "server"})
+
+	c.open(t, file, 1, "include conf.d/*.conf;\n")
+	c.next(t, file)
+	if got := c.next(t, included); len(got) != 1 {
+		t.Fatalf("included file diagnostics = %v", codes(got))
+	}
+	c.open(t, included, 1, "root /etc;\n")
+	if got := c.next(t, included); len(got) != 1 {
+		t.Fatalf("the same finding from two documents gave %v", codes(got))
+	}
+	c.closeFile(t, file)
+	if got := c.next(t, included); len(got) != 1 || codes(got)[0] != "serve-path" {
+		t.Fatalf("closing the including file left the included file with %v, want its own serve-path", codes(got))
+	}
+}
+
+func TestPartialChangeFallsBackToDisk(t *testing.T) {
+	dir := tempDir(t)
+	file := writeFile(t, filepath.Join(dir, "app.conf"), "root /srv;\n")
+	c := startServer(t, "version: 1\npaths:\n  serve: [/srv]\n", Options{Context: "server"})
+
+	c.open(t, file, 1, "root /etc;\n")
+	if got := c.next(t, file); len(got) != 1 {
+		t.Fatalf("the open text gave %v", codes(got))
+	}
+	if err := c.conn.Notify(context.Background(), protocol.MethodTextDocumentDidChange, &protocol.DidChangeTextDocumentParams{
+		TextDocument:   protocol.VersionedTextDocumentIdentifier{TextDocumentIdentifier: protocol.TextDocumentIdentifier{URI: uri.File(file)}, Version: 2},
+		ContentChanges: []protocol.TextDocumentContentChangeEvent{&protocol.TextDocumentContentChangePartial{Text: "x"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.next(t, file); len(got) != 0 {
+		t.Fatalf("after a partial change the old text still gave %v, want the file on disk checked", codes(got))
+	}
+	select {
+	case message := <-c.logs:
+		if !strings.Contains(message, "checked as saved on disk") {
+			t.Errorf("log message = %q", message)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the partial change was not logged")
+	}
+}
+
+func TestStaleChecksAreDropped(t *testing.T) {
+	dir := tempDir(t)
+	file := writeFile(t, filepath.Join(dir, "app.conf"), "root /srv;\n")
+	started := make(chan int32, 8)
+	release := make(chan struct{})
+	beforeCheck = func(doc uri.URI, version int32) {
+		started <- version
+		if version == 1 {
+			<-release
+		}
+	}
+	finished := make(chan int32, 8)
+	afterCheck = func(doc uri.URI, version int32) { finished <- version }
+	t.Cleanup(func() { beforeCheck, afterCheck = nil, nil })
+	c := startServer(t, "version: 1\npaths:\n  serve: [/srv]\n", Options{Context: "server"})
+
+	c.open(t, file, 1, "root /etc;\n")
+	if v := <-started; v != 1 {
+		t.Fatalf("first check was of version %d", v)
+	}
+	c.change(t, file, 2, "root /etc/a;\n")
+	c.change(t, file, 3, "root /etc/b;\n")
+	c.change(t, file, 4, "root /srv/ok;\nroot /etc/c;\n")
+	c.answers(t)
+	close(release)
+
+	got := c.next(t, file)
+	if len(got) != 1 || got[0].Range.Start.Line != 1 {
+		t.Fatalf("first published diagnostics = %v, want the finding on line 2 of version 4", got)
+	}
+	if v := <-started; v != 4 {
+		t.Errorf("second check was of version %d, want the pending changes coalesced into version 4", v)
+	}
+	for v := range finished {
+		if v == 4 {
+			break
+		}
+	}
+	c.answers(t)
+	publishes := len(c.held[uri.File(file)]) + 1
+	for len(c.diagnostics) > 0 {
+		if params := <-c.diagnostics; params.URI == uri.File(file) {
+			publishes++
+		}
+	}
+	if publishes != 1 {
+		t.Errorf("got %d publishes, want only the result of version 4", publishes)
+	}
+	select {
+	case v := <-started:
+		t.Errorf("an extra check of version %d ran", v)
+	default:
 	}
 }
