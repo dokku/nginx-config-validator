@@ -77,7 +77,7 @@ An error from `Check` means the check could not finish, and callers must treat i
 
 Files are read only through the given `fs.FS`, using absolute nginx paths from its root. Include globs are expanded with the parser's `IncludeFilesFS`, so they follow nginx's rules.
 
-- Only regular files are read. A directory, named pipe or device is an error.
+- Only regular files are read. A directory, named pipe or device is an error. Files are checked through the filesystem's `Stat` before they are opened, so the filesystem must implement `io/fs.StatFS`, as `os.DirFS` does. A named pipe or device is never opened, whether an include or glob names it or a directive such as `ssl_certificate` reads it.
 - Includes may nest 10 deep, and a cycle is an error.
 - A check reads at most 1000 files and 16 MiB in total.
 - Blocks may nest 64 deep, counted from the fragment's top level and continuing through included files, so an include inside two blocks adds to those two. Deeper nesting is an error.

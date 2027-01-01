@@ -280,19 +280,28 @@ func (c *Context) absolute(parts []analysis.Part) ([]analysis.Part, bool) {
 	return append([]analysis.Part{{Text: root}}, parts...), true
 }
 
-// readable returns whether the caller can open a file through the check's filesystem
+// readable returns whether the caller can open a regular file through the check's filesystem. Anything else, such as
+// a named pipe or a device, is not readable and is never opened, since opening one can block or act on the device.
 func (c *Context) readable(path string) bool {
 	name := strings.TrimPrefix(path, "/")
 	if name == "" {
 		name = "."
+	}
+	statFS, ok := c.Paths.FS.(fs.StatFS)
+	if !ok {
+		return false
+	}
+	info, err := statFS.Stat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
 	}
 	f, err := c.Paths.FS.Open(name)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	return err == nil && !info.IsDir() && info.Mode()&fs.ModeType == 0
+	info, err = f.Stat()
+	return err == nil && info.Mode().IsRegular()
 }
 
 // refuses returns whether the current rule's findings refuse the config
