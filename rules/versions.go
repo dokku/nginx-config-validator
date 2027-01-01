@@ -40,7 +40,7 @@ func (c *Context) Tables() *data.Tables {
 
 // NginxRange returns the oldest and newest nginx releases a policy covers. nginx.distro sets both from the distro
 // table. Otherwise an unset nginx.min is the oldest release in the directive tables, and an unset or latest nginx.max
-// is the newest.
+// is the newest, or nginx.min when that is newer, since the tables lag nginx releases.
 func NginxRange(p *policy.Policy, tables *data.Tables) (string, string) {
 	if p.Nginx.Distro != "" {
 		if d, ok := tables.Distro(p.Nginx.Distro); ok {
@@ -53,6 +53,9 @@ func NginxRange(p *policy.Policy, tables *data.Tables) (string, string) {
 	}
 	if maximum == "" || maximum == "latest" {
 		maximum = directives.LatestVersion()
+		if compare(minimum, maximum) > 0 {
+			maximum = minimum
+		}
 	}
 	return minimum, maximum
 }
@@ -74,8 +77,12 @@ func versionsFor(c *Context, tables *data.Tables) *versionState {
 	if tables == nil {
 		tables = c.Tables()
 	}
-	key := fmt.Sprintf("versions:%p", tables)
-	if s, ok := c.Data[key].(*versionState); ok {
+	states, ok := c.Data["versions"].(map[*data.Tables]*versionState)
+	if !ok {
+		states = map[*data.Tables]*versionState{}
+		c.Data["versions"] = states
+	}
+	if s, ok := states[tables]; ok {
 		return s
 	}
 	minimum, maximum := NginxRange(c.Policy, tables)
@@ -87,7 +94,7 @@ func versionsFor(c *Context, tables *data.Tables) *versionState {
 		note:    versionNote(c.Policy, maximum),
 		removed: map[string]string{},
 	}
-	c.Data[key] = s
+	states[tables] = s
 	return s
 }
 
@@ -361,14 +368,16 @@ func (r nginxVersionCVE) Finish(c *Context) {
 		if cve.Severity != "" {
 			severity = ", severity " + cve.Severity
 		}
-		c.Report(nil, "%s (%s%s) affects nginx %s, which is between nginx.min %s and nginx.max %s; %s", cve.ID, cve.Title, severity, affected, s.minimum, s.maximum, cveAdvice(cve, affected, s.minimum))
+		c.Report(nil, "%s (%s%s) affects nginx %s, which is between nginx.min %s and nginx.max %s; %s", cve.ID, cve.Title, severity, affected, s.minimum, s.maximum, cveAdvice(cve, affected, s.minimum, s.maximum, c.Policy.Nginx.Max != "" && c.Policy.Nginx.Max != "latest"))
 	}
 }
 
 // cveAdvice says which policy change removes a CVE finding. When nginx.min is affected, it names the fixed release on
-// nginx.min's branch, or the newest fixed release when that branch has none. When nginx.min is not affected, the
-// finding comes from a later release, so it suggests lowering nginx.max below that release.
-func cveAdvice(cve data.CVE, affected string, minimum string) string {
+// nginx.min's branch, or the newest fixed release when that branch has none, and says to raise nginx.max too when that
+// release is above an explicit nginx.max. When nginx.max is unset or latest, maximum follows a newer nginx.min, so
+// raising nginx.min is enough. When nginx.min is not affected, the finding comes from a later release, so it
+// suggests lowering nginx.max below that release.
+func cveAdvice(cve data.CVE, affected string, minimum string, maximum string, maxSet bool) string {
 	if affected != minimum {
 		return fmt.Sprintf("nginx.min %s is not affected, so lower nginx.max below %s", minimum, affected)
 	}
@@ -382,13 +391,19 @@ func cveAdvice(cve data.CVE, affected string, minimum string) string {
 			branch = fixed
 		}
 	}
-	switch {
-	case branch != "":
-		return fmt.Sprintf("the fix for its branch is in %s, so raise nginx.min to %s", branch, branch)
-	case newest != "":
-		return fmt.Sprintf("its branch has no fix, and it is fixed in %s, so raise nginx.min to %s", newest, newest)
+	fixed, where := branch, "the fix for its branch is in"
+	if fixed == "" {
+		fixed, where = newest, "its branch has no fix, and it is fixed in"
 	}
-	return "nginx.org lists no fixed release"
+	switch {
+	case fixed == "":
+		return "nginx.org lists no fixed release"
+	case compare(fixed, maximum) > 0 && maxSet:
+		return fmt.Sprintf("%s %s, above nginx.max %s, so raise nginx.min and nginx.max to at least %s", where, fixed, maximum, fixed)
+	case compare(fixed, maximum) > 0:
+		return fmt.Sprintf("%s %s, so raise nginx.min to at least %s", where, fixed, fixed)
+	}
+	return fmt.Sprintf("%s %s, so raise nginx.min to %s", where, fixed, fixed)
 }
 
 // releasesBetween returns the releases to test between two releases: both ends and every release in the directive

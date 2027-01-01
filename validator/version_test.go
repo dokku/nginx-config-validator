@@ -219,13 +219,23 @@ func TestNginxVersionCVE(t *testing.T) {
 	}{
 		{
 			name:  "nginx.min affected, with a fix on its branch",
+			nginx: policy.Nginx{Min: "1.24.0", Max: "1.26.0"},
+			want:  []string{"CVE-2099-0001 (Overflow in a test module, severity medium) affects nginx 1.24.0, which is between nginx.min 1.24.0 and nginx.max 1.26.0; the fix for its branch is in 1.24.1, so raise nginx.min to 1.24.1"},
+		},
+		{
+			name:  "nginx.min affected, with a fix on its branch above nginx.max",
 			nginx: policy.Nginx{Min: "1.24.0", Max: "1.24.0"},
-			want:  []string{"CVE-2099-0001 (Overflow in a test module, severity medium) affects nginx 1.24.0, which is between nginx.min 1.24.0 and nginx.max 1.24.0; the fix for its branch is in 1.24.1, so raise nginx.min to 1.24.1"},
+			want:  []string{"CVE-2099-0001 (Overflow in a test module, severity medium) affects nginx 1.24.0, which is between nginx.min 1.24.0 and nginx.max 1.24.0; the fix for its branch is in 1.24.1, above nginx.max 1.24.0, so raise nginx.min and nginx.max to at least 1.24.1"},
+		},
+		{
+			name:  "nginx.min affected, with no fix on its branch and the fix above nginx.max",
+			nginx: policy.Nginx{Min: "1.22.0", Max: "1.22.0"},
+			want:  []string{"CVE-2099-0001 (Overflow in a test module, severity medium) affects nginx 1.22.0, which is between nginx.min 1.22.0 and nginx.max 1.22.0; its branch has no fix, and it is fixed in 1.25.3, above nginx.max 1.22.0, so raise nginx.min and nginx.max to at least 1.25.3"},
 		},
 		{
 			name:  "nginx.min affected, with no fix on its branch",
-			nginx: policy.Nginx{Min: "1.22.0", Max: "1.22.0"},
-			want:  []string{"CVE-2099-0001 (Overflow in a test module, severity medium) affects nginx 1.22.0, which is between nginx.min 1.22.0 and nginx.max 1.22.0; its branch has no fix, and it is fixed in 1.25.3, so raise nginx.min to 1.25.3"},
+			nginx: policy.Nginx{Min: "1.22.0", Max: "1.26.0"},
+			want:  []string{"CVE-2099-0001 (Overflow in a test module, severity medium) affects nginx 1.22.0, which is between nginx.min 1.22.0 and nginx.max 1.26.0; its branch has no fix, and it is fixed in 1.25.3, so raise nginx.min to 1.25.3"},
 		},
 		{
 			name:  "a fixed stable nginx.min and the default nginx.max",

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -43,21 +44,33 @@ func TestParseRefusesWhatItDoesNotRecognise(t *testing.T) {
 		return "<li><p>" + strings.Join(lines, "<br>") + "</p></li>"
 	}
 	link := `<a href="https://www.cve.org/CVERecord?id=CVE-2026-1">CVE-2026-1</a>`
-	cases := map[string]string{
-		"open ended range":     entry("Bug", link, "Not vulnerable: 1.31.11+", "Vulnerable: 1.25.0-1.31.x"),
-		"fixed without a plus": entry("Bug", link, "Not vulnerable: 1.30.9 and later", "Vulnerable: 1.25.0-1.30.8"),
-		"renamed label":        entry("Bug", link, "Fixed in: 1.31.11+", "Vulnerable: 1.25.0-1.31.10"),
-		"two CVEs":             entry("Bug", link+` <a href="https://www.cve.org/CVERecord?id=CVE-2026-2">CVE-2026-2</a>`, "Vulnerable: 1.25.0-1.31.10"),
-		"unknown link":         entry("Bug", link, `<a href="https://example.com/">Details</a>`, "Vulnerable: 1.25.0-1.31.10"),
-		"control character":    entry("Bug&#27;[31m", link, "Vulnerable: 1.25.0-1.31.10"),
-		"script advisory":      entry("Bug", `<a href="javascript:alert(1)">Advisory</a>`, link, "Vulnerable: 1.25.0-1.31.10"),
-		"unknown severity":     entry("Bug", link, "Severity: critical", "Vulnerable: 1.25.0-1.31.10"),
-		"advisory with no CVE": entry("Bug", "Vulnerable: 1.25.0-1.31.10"),
-		"unparseable release":  entry("Bug", link, "Vulnerable: 1.25.0-1.99999999999999999999.0"),
+	valid := entry("Other bug", `<a href="https://www.cve.org/CVERecord?id=CVE-2026-9">CVE-2026-9</a>`, "Not vulnerable: 1.31.11+", "Vulnerable: 1.25.0-1.31.10")
+	cases := map[string]struct{ page, want string }{
+		"open ended range":       {entry("Bug", link, "Not vulnerable: 1.31.11+", "Vulnerable: 1.25.0-1.31.x"), "unrecognised vulnerable item"},
+		"fixed without a plus":   {entry("Bug", link, "Not vulnerable: 1.30.9 and later", "Vulnerable: 1.25.0-1.30.8"), "unrecognised not vulnerable item"},
+		"renamed label":          {entry("Bug", link, "Fixed in: 1.31.11+", "Vulnerable: 1.25.0-1.31.10"), "unrecognised line"},
+		"two CVEs":               {entry("Bug", link+` <a href="https://www.cve.org/CVERecord?id=CVE-2026-2">CVE-2026-2</a>`, "Vulnerable: 1.25.0-1.31.10"), "more than one CVE"},
+		"unknown link":           {entry("Bug", link, `<a href="https://example.com/">Details</a>`, "Vulnerable: 1.25.0-1.31.10"), "unrecognised link"},
+		"control character":      {entry("Bug&#27;[31m", link, "Vulnerable: 1.25.0-1.31.10"), "control characters"},
+		"script advisory":        {entry("Bug", `<a href="javascript:alert(1)">Advisory</a>`, link, "Vulnerable: 1.25.0-1.31.10"), "not https"},
+		"unknown severity":       {entry("Bug", link, "Severity: critical", "Vulnerable: 1.25.0-1.31.10"), "unknown severity"},
+		"advisory with no CVE":   {entry("Bug", "Vulnerable: 1.25.0-1.31.10"), "no CVE"},
+		"no vulnerable line":     {entry("Bug", link, "Not vulnerable: 1.31.11+"), "no Vulnerable line"},
+		"every release fixed":    {entry("Bug", link, "Not vulnerable: 1.31.11+", "Vulnerable: all"), "affecting every release, with fixed releases"},
+		"every release and more": {entry("Bug", link, "Vulnerable: all, 1.25.0"), "affecting every release and also"},
+		"bidi override":          {entry("Bug\u202e", link, "Vulnerable: 1.25.0-1.31.10"), "control characters"},
+		"zero width space":       {entry("Bug\u200b", link, "Vulnerable: 1.25.0-1.31.10"), "control characters"},
+		"line separator":         {entry("Bug\u2028x", link, "Vulnerable: 1.25.0-1.31.10"), "control characters"},
+		"paragraph separator":    {entry("Bug&#x2029;x", link, "Vulnerable: 1.25.0-1.31.10"), "control characters"},
+		"format in a valid line": {entry("Bug", link, "Severity: low", "Not vulnerable: 1.31.11&#x2060;+", "Vulnerable: 1.25.0-1.31.10"), "control characters"},
+		"empty title":            {entry("", link, "Not vulnerable: 1.31.11+", "Vulnerable: 1.25.0-1.31.10"), "no title"},
+		"tag-only title":         {entry("<b> </b>", link, "Not vulnerable: 1.31.11+", "Vulnerable: 1.25.0-1.31.10"), "no title"},
+		"unparseable release":    {entry("Bug", link, "Vulnerable: 1.25.0-1.99999999999999999999.0"), "1.99999999999999999999.0"},
 	}
-	for name, page := range cases {
-		if _, err := parse(page); err == nil {
-			t.Errorf("%s: expected an error", name)
+	for name, c := range cases {
+		_, err := parse(c.page + valid)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got error %v, want one that mentions %q", name, err, c.want)
 		}
 	}
 }
@@ -74,11 +87,64 @@ func TestParseCollapsesWhitespace(t *testing.T) {
 
 func TestRunRefusesFewerAdvisories(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "cves.json")
-	if err := run(strings.NewReader(page), out); err != nil {
+	if err := run(strings.NewReader(page), io.Discard, out, false); err != nil {
 		t.Fatal(err)
 	}
 	one := "<li><p>Bug<br><a href=\"https://www.cve.org/CVERecord?id=CVE-2026-1\">CVE-2026-1</a><br>Vulnerable: 1.25.0</p></li>"
-	if err := run(strings.NewReader(one), out); err == nil {
-		t.Error("expected an error for a table with fewer advisories")
+	err := run(strings.NewReader(one), io.Discard, out, false)
+	if err == nil || !strings.Contains(err.Error(), "-allow-fewer") || !strings.Contains(err.Error(), "Removed CVE-2019-9511") {
+		t.Errorf("expected an error naming -allow-fewer and the removed advisories for a table with fewer advisories, got %v", err)
+	}
+	if err := run(strings.NewReader(one), io.Discard, out, true); err != nil {
+		t.Errorf("-allow-fewer: %v", err)
+	}
+}
+
+func TestRunPrintsTheChanges(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "cves.json")
+	first := "<li><p>Bug<br><a href=\"https://www.cve.org/CVERecord?id=CVE-2026-1\">CVE-2026-1</a><br>Vulnerable: 1.25.0</p></li>" +
+		"<li><p>Leak<br><a href=\"https://www.cve.org/CVERecord?id=CVE-2026-2\">CVE-2026-2</a><br>Vulnerable: 1.25.0</p></li>"
+	printed := &strings.Builder{}
+	if err := run(strings.NewReader(first), printed, out, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Added CVE-2026-1 (`Bug`).\nAdded CVE-2026-2 (`Leak`).\n"; printed.String() != want {
+		t.Errorf("first run printed %q, want %q", printed.String(), want)
+	}
+	second := "<li><p>Bug<br><a href=\"https://www.cve.org/CVERecord?id=CVE-2026-1\">CVE-2026-1</a><br>Vulnerable: 1.25.0-1.25.1</p></li>" +
+		"<li><p>Crash<br><a href=\"https://www.cve.org/CVERecord?id=CVE-2026-3\">CVE-2026-3</a><br>Vulnerable: 1.25.0</p></li>"
+	printed.Reset()
+	if err := run(strings.NewReader(second), printed, out, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Changed CVE-2026-1 (`Bug`).\nRemoved CVE-2026-2 (`Leak`).\nAdded CVE-2026-3 (`Crash`).\n"; printed.String() != want {
+		t.Errorf("second run printed %q, want %q", printed.String(), want)
+	}
+}
+
+func TestCodeSpan(t *testing.T) {
+	for text, want := range map[string]string{
+		"Bug":                            "`Bug`",
+		"![x](https://example.com/x)":    "`![x](https://example.com/x)`",
+		"<img src=x> @someone Closes #1": "`<img src=x> @someone Closes #1`",
+		"a `b` c":                        "``a `b` c``",
+		"a ``b`` c":                      "```a ``b`` c```",
+		"`b`":                            "`` `b` ``",
+	} {
+		if got := codeSpan(text); got != want {
+			t.Errorf("codeSpan(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
+
+func TestRunEscapesTitles(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "cves.json")
+	page := "<li><p>Bug &lt;img src=x&gt; `x`<br><a href=\"https://www.cve.org/CVERecord?id=CVE-2026-1\">CVE-2026-1</a><br>Vulnerable: 1.25.0</p></li>"
+	printed := &strings.Builder{}
+	if err := run(strings.NewReader(page), printed, out, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Added CVE-2026-1 (`` Bug <img src=x> `x` ``).\n"; printed.String() != want {
+		t.Errorf("printed %q, want %q", printed.String(), want)
 	}
 }
