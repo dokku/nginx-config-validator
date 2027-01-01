@@ -2,14 +2,19 @@ package validator
 
 import (
 	"context"
+	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/dokku/nginx-config-validator/paths"
 	"github.com/dokku/nginx-config-validator/policy"
 )
 
@@ -67,7 +72,8 @@ func TestNonRegularFilesAreNotOpened(t *testing.T) {
 		}
 	}
 
-	for _, fsys := range []fs.FS{os.DirFS("/"), openOnlyFS{os.DirFS("/")}} {
+	recorder := &recordingFS{fsys: os.DirFS("/")}
+	for _, fsys := range []fs.FS{os.DirFS("/"), openOnlyFS{os.DirFS("/")}, RootFS("/"), recorder} {
 		for name, config := range map[string]string{
 			"certificate in a named pipe": "server { ssl_certificate {outside}/pipe; }",
 			"certificate in a device":     "server { ssl_certificate /dev/null; }",
@@ -87,14 +93,131 @@ func TestNonRegularFilesAreNotOpened(t *testing.T) {
 			t.Errorf("%T: a glob matching a named pipe should fail the check as not a regular file, got %v", fsys, err)
 		}
 	}
+
+	for _, name := range recorder.opened() {
+		if strings.HasPrefix(name, "dev/") || strings.HasSuffix(name, "/pipe") || strings.HasSuffix(name, "/fifo") || strings.HasSuffix(name, "/pipes/a.conf") {
+			t.Errorf("the check opened %s, which is not a regular file", name)
+		}
+	}
 }
 
-// plainFS is a filesystem that can only open files
+// recordingFS records every file it opens
+type recordingFS struct {
+	fsys  fs.FS
+	mu    sync.Mutex
+	names []string
+}
+
+func (r *recordingFS) Open(name string) (fs.File, error) {
+	r.mu.Lock()
+	r.names = append(r.names, name)
+	r.mu.Unlock()
+	return r.fsys.Open(name)
+}
+func (r *recordingFS) Stat(name string) (fs.FileInfo, error) { return fs.Stat(r.fsys, name) }
+func (r *recordingFS) Lstat(name string) (fs.FileInfo, error) {
+	return fs.Lstat(r.fsys, name)
+}
+func (r *recordingFS) ReadLink(name string) (string, error) { return fs.ReadLink(r.fsys, name) }
+func (r *recordingFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	return fs.ReadDir(r.fsys, name)
+}
+
+// opened returns the names opened so far
+func (r *recordingFS) opened() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string{}, r.names...)
+}
+
+func TestRootFSOpensOnlyRegularFiles(t *testing.T) {
+	root := writeFiles(t, map[string]string{"file.conf": "x;\n"})
+	if err := syscall.Mkfifo(filepath.Join(root, "pipe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "file.conf"), filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	fsys := RootFS("/").(paths.RegularOpener)
+	name := strings.TrimPrefix(root, "/")
+
+	for _, regular := range []string{name + "/file.conf", name + "/link"} {
+		f, err := fsys.OpenRegular(regular)
+		if err != nil {
+			t.Fatalf("%s: %v", regular, err)
+		}
+		data, err := io.ReadAll(f)
+		f.Close()
+		if err != nil || string(data) != "x;\n" {
+			t.Errorf("%s: read %q, %v", regular, data, err)
+		}
+	}
+	for _, other := range []string{name + "/pipe", "dev/null", name} {
+		if _, err := fsys.OpenRegular(other); !errors.Is(err, paths.ErrNotRegular) {
+			t.Errorf("%s: expected a not regular error, got %v", other, err)
+		}
+	}
+	if _, err := fsys.OpenRegular(name + "/missing"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a missing file should not exist, got %v", err)
+	}
+}
+
+func TestRootFSWhileAFileIsSwapped(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux opens without running a device's open")
+	}
+	e := newDokkuEnv(t)
+	e.write(t, "{confd}/server.crt", "add_header X 1;\n")
+	if err := syscall.Mkfifo(e.expand("{confd}/pipe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := e.expand("{confd}/link")
+	if err := os.Symlink(e.expand("{confd}/server.crt"), link); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := make(chan struct{})
+	swapped := make(chan struct{})
+	go func() {
+		defer close(swapped)
+		targets := []string{e.expand("{confd}/pipe"), "/dev/null", e.expand("{confd}/server.crt")}
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			next := link + ".next"
+			os.Remove(next)
+			if err := os.Symlink(targets[i%len(targets)], next); err == nil {
+				os.Rename(next, link)
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-swapped
+	}()
+
+	config := strings.Repeat("server { ssl_certificate {confd}/link; }\n", 5000)
+	if _, err := checkWithin(t, e, RootFS("/"), config); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 50; i++ {
+		if _, err := checkWithin(t, e, RootFS("/"), "include {confd}/link;"); err != nil && !strings.Contains(err.Error(), "is not a regular file") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+}
+
+// plainFS is a filesystem that can open files and read symlinks, but not stat a file without opening it
 type plainFS struct {
 	fsys fs.FS
 }
 
-func (p plainFS) Open(name string) (fs.File, error) { return p.fsys.Open(name) }
+func (p plainFS) Open(name string) (fs.File, error)      { return p.fsys.Open(name) }
+func (p plainFS) ReadLink(name string) (string, error)   { return fs.ReadLink(p.fsys, name) }
+func (p plainFS) Lstat(name string) (fs.FileInfo, error) { return fs.Lstat(p.fsys, name) }
 
 func TestCheckNeedsAStatFS(t *testing.T) {
 	root := writeFiles(t, map[string]string{"app.conf": "x;\n"})

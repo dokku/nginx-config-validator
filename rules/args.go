@@ -1,7 +1,6 @@
 package rules
 
 import (
-	"io/fs"
 	"strings"
 
 	"github.com/dokku/nginx-config-validator/analysis"
@@ -287,21 +286,12 @@ func (c *Context) readable(path string) bool {
 	if name == "" {
 		name = "."
 	}
-	statFS, ok := c.Paths.FS.(fs.StatFS)
-	if !ok {
-		return false
-	}
-	info, err := statFS.Stat(name)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	f, err := c.Paths.FS.Open(name)
+	f, err := paths.OpenRegular(c.Paths.FS, name)
 	if err != nil {
 		return false
 	}
-	defer f.Close()
-	info, err = f.Stat()
-	return err == nil && info.Mode().IsRegular()
+	f.Close()
+	return true
 }
 
 // refuses returns whether the current rule's findings refuse the config

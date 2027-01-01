@@ -450,23 +450,22 @@ func (l *loader) read(file string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	info, err := statFile(l.fsys, fsPath)
+	f, err := paths.OpenRegular(l.fsys, fsPath)
+	if errors.Is(err, paths.ErrNotRegular) {
+		return nil, fmt.Errorf("%s is not a regular file", file)
+	}
 	if err != nil {
 		return nil, readError(file, err)
 	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", file)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, readError(file, err)
 	}
 	remaining := l.limits.MaxBytes - l.bytes
 	if info.Size() > remaining {
 		return nil, fmt.Errorf("the config is larger than %d bytes", l.limits.MaxBytes)
 	}
-
-	f, err := l.fsys.Open(fsPath)
-	if err != nil {
-		return nil, readError(file, err)
-	}
-	defer f.Close()
 	readLimit := remaining
 	if readLimit < math.MaxInt64 {
 		readLimit++
@@ -500,16 +499,17 @@ type globFS struct {
 	fsys fs.FS
 }
 
-// Open opens a regular file or a directory
+// Open opens a regular file, through paths.OpenRegular, or a directory. fs.Glob lists directories with ReadDir and
+// does not call it.
 func (g globFS) Open(name string) (fs.File, error) {
 	info, err := statFile(g.fsys, name)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() && !info.IsDir() {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: errNotRegular}
+	if info.IsDir() {
+		return g.fsys.Open(name)
 	}
-	return g.fsys.Open(name)
+	return paths.OpenRegular(g.fsys, name)
 }
 
 // Stat returns a file's info without opening it
@@ -538,7 +538,4 @@ func statFile(fsys fs.FS, name string) (fs.FileInfo, error) {
 	return statFS.Stat(name)
 }
 
-var (
-	errNotRegular   = errors.New("not a regular file or directory")
-	errNotDirectory = errors.New("not a directory")
-)
+var errNotDirectory = errors.New("not a directory")
