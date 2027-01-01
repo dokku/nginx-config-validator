@@ -216,9 +216,10 @@ func TestLoadPolicyRefusesUnknownRules(t *testing.T) {
 	}
 }
 
-// cancelRule cancels the check's context on the first statement it sees
+// cancelRule cancels the check's context on the first statement it sees, and counts the statements it sees after
 type cancelRule struct {
 	cancel context.CancelFunc
+	after  *int
 }
 
 func (r cancelRule) Meta() rules.Meta {
@@ -226,7 +227,12 @@ func (r cancelRule) Meta() rules.Meta {
 }
 
 func (r cancelRule) Statement(c *rules.Context, n *rules.Node) {
+	if r.after != nil && *r.after >= 0 {
+		*r.after++
+		return
+	}
 	r.cancel()
+	*r.after = 0
 }
 
 func (r cancelRule) Finish(c *rules.Context) {}
@@ -236,8 +242,12 @@ func TestCheckStopsDuringARule(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	in := Input{FS: os.DirFS("/"), Entry: filepath.Join(root, "app.conf"), Context: "server", ConfRoot: root}
-	_, err := CheckWith(ctx, in, &policy.Policy{Version: 1}, []rules.Rule{cancelRule{cancel: cancel}}, DefaultLimits)
+	after := -1
+	_, err := CheckWith(ctx, in, &policy.Policy{Version: 1}, []rules.Rule{cancelRule{cancel: cancel, after: &after}}, DefaultLimits)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("CheckWith error = %v, want context.Canceled", err)
+	}
+	if after >= contextCheckInterval {
+		t.Errorf("the rule saw %d statements after the context was cancelled, want fewer than %d", after, contextCheckInterval)
 	}
 }

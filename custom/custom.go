@@ -21,6 +21,11 @@ const CostLimit uint64 = 100000
 // stops the check with an error. It is a variable so tests can lower it.
 var CheckCostBudget uint64 = 10000000
 
+// blockPath returns a statement's block path. It is a variable so tests can count calls.
+var blockPath = func(n *rules.Node, root []string) []string {
+	return n.BlockPath(root)
+}
+
 // costKey is where a check's running custom rule cost is kept in rules.Context.Data
 const costKey = "custom-rules-cost"
 
@@ -120,22 +125,32 @@ func (r *Rule) Statement(c *rules.Context, n *rules.Node) {
 	if args == nil {
 		args = []string{}
 	}
+	var pathCost uint64
 	out, details, err := r.program.Eval(map[string]any{
-		"name":       n.Name(),
-		"args":       args,
-		"file":       n.File,
-		"line":       int64(n.Line),
-		"block_path": n.BlockPath(c.Config.Root),
+		"name": n.Name(),
+		"args": args,
+		"file": n.File,
+		"line": int64(n.Line),
+		"block_path": func() any {
+			path := blockPath(n, c.Config.Root)
+			pathCost += uint64(len(path))
+			return path
+		},
 	})
 	statement := strings.TrimSpace(n.Name() + " " + strings.Join(args, " "))
+	cost := pathCost
 	if details != nil && details.ActualCost() != nil {
-		total, _ := c.Data[costKey].(uint64)
-		total += *details.ActualCost()
-		c.Data[costKey] = total
-		if total > CheckCostBudget {
-			c.Fail(fmt.Errorf("custom rules went over their cost budget of %d for one check at %s:%d", CheckCostBudget, n.File, n.Line))
-			return
-		}
+		cost += *details.ActualCost()
+	}
+	if cost < 1 {
+		cost = 1
+	}
+	total, _ := c.Data[costKey].(uint64)
+	total += cost
+	c.Data[costKey] = total
+	if total > CheckCostBudget {
+		c.Fail(fmt.Errorf("custom rules went over their cost budget of %d for one check at %s:%d", CheckCostBudget, n.File, n.Line))
+		return
 	}
 	if err != nil {
 		if overCostLimit(err) {

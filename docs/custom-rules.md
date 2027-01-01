@@ -42,7 +42,7 @@ Entries of `map`, `geo`, `types`, `split_clients` and `charset_map` blocks are n
 
 - An expression is compiled when the policy loads. A syntax error, an unknown variable, a type error or an expression that does not return a `bool` makes the policy invalid.
 - An error while evaluating one statement, such as `args[0]` on a statement with no arguments, is a finding of the rule, with the rule's action and the error in its message. Guard with `size(args) > 0 && args[0] == "on"` to avoid it.
-- Each evaluation may cost at most 100000 in cel-go's cost units, which roughly count the operations it performs, and all custom rules together may cost at most 10000000 in one check. Going over either limit stops the check with an error, which callers treat as not allowed. A config with very many statements can reach the check's budget, so give each rule the directive names it needs rather than none.
+- Each evaluation may cost at most 100000 in cel-go's cost units, which roughly count the operations it performs, and all custom rules together may cost at most 10000000 in one check. Toward the check's budget, each evaluation costs at least 1, and reading `block_path` also costs its length. Going over either limit stops the check with an error, which callers treat as not allowed. A config with very many statements can reach the check's budget, so give each rule the directive names it needs rather than none.
 - A constant regex passed to `matches` is compiled with the policy, so a regex that does not compile makes the policy invalid.
 
 ## Findings

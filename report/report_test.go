@@ -3,6 +3,7 @@ package report
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -111,5 +112,84 @@ func TestGitHub(t *testing.T) {
 func TestUnknownFormat(t *testing.T) {
 	if err := Write(&bytes.Buffer{}, "xml", sample, Options{}); err == nil {
 		t.Error("expected an unknown format to fail")
+	}
+}
+
+func TestHiddenCharactersAreEscaped(t *testing.T) {
+	forged := &validator.Report{Allowed: false, Findings: []validator.Finding{
+		{RuleID: "serve-path", Risk: policy.RiskHigh, Action: policy.ActionRefuse, Message: "root /srv/a\u2028fake.conf:9: allowed \u202e x\u200b\u2029 café", File: "/etc/nginx/\u202eapp.conf", Line: 1},
+	}}
+
+	var text bytes.Buffer
+	if err := Write(&text, "text", forged, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	want := "/etc/nginx/\\u{202E}app.conf:1: refuse: root /srv/a\\u{2028}fake.conf:9: allowed \\u{202E} x\\u{200B}\\u{2029} café [serve-path, risk high]\n"
+	if !strings.HasPrefix(text.String(), want) {
+		t.Errorf("text got %q, want it to start with %q", text.String(), want)
+	}
+
+	var github bytes.Buffer
+	if err := Write(&github, "github", forged, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []rune{'\u2028', '\u2029', '\u202e', '\u200b'} {
+		if strings.ContainsRune(github.String(), r) {
+			t.Errorf("github output holds U+%04X: %q", r, github.String())
+		}
+	}
+	if !strings.Contains(github.String(), "café") || !strings.Contains(github.String(), "file=/etc/nginx/\\u{202E}app.conf") {
+		t.Errorf("github output = %q", github.String())
+	}
+}
+
+func TestEscapeTextClasses(t *testing.T) {
+	escaped := map[string][]rune{
+		"C0, DEL and C1":    {0x00, 0x1b, 0x7f, 0x85, 0x9f},
+		"line separators":   {0x2028, 0x2029},
+		"bidi controls":     {0x061c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069},
+		"default ignorable": {0x00ad, 0x034f, 0x115f, 0x1160, 0x17b4, 0x180e, 0x200b, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x3164, 0xffa0, 0xfeff, 0xe0000, 0xe0001, 0xe0041, 0xe007f},
+		"private use":       {0xe000, 0xf8ff, 0xf0000, 0x10fffd},
+		"noncharacters":     {0xfdd0, 0xfffe, 0xffff, 0x1fffe},
+		"unassigned":        {0x0378, 0x2fffd},
+		"braille blank":     {0x2800},
+	}
+	for class, runes := range escaped {
+		for _, r := range runes {
+			got := escapeText(string(r))
+			want := fmt.Sprintf(`\u{%04X}`, r)
+			if r < 0xa0 {
+				want = fmt.Sprintf(`\x%02x`, r)
+			}
+			if got != want {
+				t.Errorf("%s: U+%04X printed as %q, want %q", class, r, got, want)
+			}
+		}
+	}
+
+	intact := map[string]string{
+		"ZWJ family emoji":   "\U0001F468\u200D\U0001F469\u200D\U0001F467",
+		"Persian ZWNJ word":  "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645",
+		"variation selector": "\u2764\uFE0F \u8FBB\U000E0100",
+		"letters and marks":  "cafe\u0301 café Ωμέγα 日本語",
+		"look-alike spaces":  "a\u00a0b\u3000c",
+	}
+	for name, s := range intact {
+		if got := escapeText(s); got != s {
+			t.Errorf("%s: printed as %q, want it intact", name, got)
+		}
+	}
+}
+
+func TestGitHubFileKeepsNonASCIIName(t *testing.T) {
+	r := &validator.Report{Allowed: false, Findings: []validator.Finding{
+		{RuleID: "serve-path", Risk: policy.RiskHigh, Action: policy.ActionRefuse, Message: "m", File: "/etc/nginx/café, 日本:1.conf", Line: 2},
+	}}
+	var b bytes.Buffer
+	if err := Write(&b, "github", r, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "file=/etc/nginx/café%2C 日本%3A1.conf,line=2,") {
+		t.Errorf("github output = %q, want the file name with only , and : encoded", b.String())
 	}
 }
