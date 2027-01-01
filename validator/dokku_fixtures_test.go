@@ -215,8 +215,8 @@ func TestDokkuAppAllowed(t *testing.T) {
 	e.write(t, "{outside}/server.crt", "crt")
 
 	e.run(t, e.app(true, false), "http", []fixture{
-		{name: "include from conf root", config: "include {conf}/mime.types;", allow: true},
-		{name: "relative include", config: "include mime.types;", allow: true},
+		{name: "include from conf root", config: "server { include {conf}/mime.types; }", allow: true},
+		{name: "relative include", config: "server { include mime.types; }", allow: true},
 		{name: "glob include", config: "server { include {confd}/*.conf; }", allow: true},
 		{name: "glob include without matches", config: "server { include {confd}/*.missing; }", allow: true},
 		{name: "readable certificate", config: "server { ssl_certificate {outside}/server.crt; }", allow: true},
@@ -444,16 +444,12 @@ func TestDokkuAppVariablePathsNeedTheSetting(t *testing.T) {
 func TestDokkuOpenRestyInclude(t *testing.T) {
 	e := newDokkuEnv(t)
 	e.run(t, include(true, false), "http", []fixture{
-		{name: "header", config: "add_header X-Test 1;", allow: true},
 		{name: "location block", config: "location /health { return 200; }", allow: true},
 		{name: "proxy to loopback", config: "location /api { proxy_pass http://127.0.0.1:5000; }", allow: true},
-		{name: "log in log dir", config: "access_log /var/log/nginx/app-extra.log; error_log stderr;", allow: true},
-		{name: "log with host variable", config: "access_log /var/log/nginx/$host.log;", allow: true},
 		{name: "rewrite with uri", config: "rewrite ^/old/([a-z0-9_-]+)$ /new/$1 last;", allow: true},
 		{name: "rewrite with a slash capture", config: "rewrite ^/old(.*)$ /new$1 last;", rule: "unsafe-regex-capture"},
 		{name: "capture that rebuilds parents", config: "location ~ ^/(..)x/(..)x/(.*)$ { try_files /$1/$2/$3 =404; }", rule: "unsafe-regex-capture"},
 		{name: "capture with no regex", config: "try_files /$1 =404;", rule: "unsafe-regex-capture"},
-		{name: "store off", config: "proxy_store off;", allow: true},
 		{name: "worker lua", config: `location /lua { content_by_lua_block { ngx.say("ok") } }`, rule: "scripting-directive"},
 		{name: "worker lua file", config: "access_by_lua_file /etc/x.lua;", rule: "scripting-directive"},
 		{name: "njs handler", config: "js_content main.handler;", rule: "scripting-directive"},
@@ -494,6 +490,12 @@ func TestDokkuOpenRestyInclude(t *testing.T) {
 		{name: "negated if sets captures", config: `if ($arg_p !~ "^(.*)$") { set $x 1; } location ~ ^/([a-z]+)$ { try_files /$1 =404; }`, rule: "unsafe-regex-capture"},
 		{name: "map regex overwrites captures", config: "map $arg_p $m { ~^(.*)$ 1; }", allow: true},
 		{name: "log path with a nul byte", config: "access_log /var/log/nginx/x\x00.log;"},
+	})
+	e.run(t, include(true, false), "server", []fixture{
+		{name: "header", config: "add_header X-Test 1;", allow: true},
+		{name: "log in log dir", config: "access_log /var/log/nginx/app-extra.log; error_log stderr;", allow: true},
+		{name: "log with host variable", config: "access_log /var/log/nginx/$host.log;", allow: true},
+		{name: "store off", config: "proxy_store off;", allow: true},
 	})
 }
 

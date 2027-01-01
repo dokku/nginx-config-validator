@@ -18,13 +18,13 @@ Presets are complete policies built in Go, for callers whose directories are onl
 | `ReservedPrefixes` | `rules.reserved-name.prefixes`: upstream and shared memory zone name prefixes the file may not declare or refer to. When it is empty, `reserved-name` is left as it is and finds nothing |
 | `ReservedAllowed` | `rules.reserved-name.allowed`: the upstream names rendered for the app. The file may refer to them, and declare each as an upstream block with a zone of the same name |
 
-Paths are resolved through symlinks. `serve-path` and `cache-path` use `mode: paths`, `read-path` uses `mode: caller-readable`, and `include-not-allowed`, `autoindex-not-allowed` and the version-aware rules (`deprecated-directive`, `module-unavailable` and `nginx-version-cve`) are off.
+Paths are resolved through symlinks. `serve-path` and `cache-path` use `mode: paths`, `read-path` uses `mode: caller-readable`, `include-not-allowed`, `autoindex-not-allowed` and the version-aware rules (`deprecated-directive`, `module-unavailable` and `nginx-version-cve`) are off, and `inherited-http-directive` refuses directives at the top level of the file that every other app's servers would inherit.
 
 ## dokku-openresty-include
 
-`presets.DokkuOpenRestyInclude{...}.Policy()` checks an include file for the OpenResty proxy. Pass `Context: "http"` or `"location"`, and, when `AllowFragmentCaptures` is set, pass the app's other include files for the same block as `CaptureContext`, since their regexes set captures for this one. It has `AllowScripting`, `AllowVariablePaths`, `AllowFragmentCaptures`, `ReservedPrefixes` and `ReservedAllowed` like `dokku-app`, and captures are refused in paths unless `AllowFragmentCaptures` is set.
+`presets.DokkuOpenRestyInclude{...}.Policy()` checks an include file for the OpenResty proxy. Pass `Context: "server"` or `"location"`, the blocks dokku places include files in, and, when `AllowFragmentCaptures` is set, pass the app's other include files for the same block as `CaptureContext`, since their regexes set captures for this one. It has `AllowScripting`, `AllowVariablePaths`, `AllowFragmentCaptures`, `ReservedPrefixes` and `ReservedAllowed` like `dokku-app`, and captures are refused in paths unless `AllowFragmentCaptures` is set.
 
-Paths exist inside the proxy's container, so they are compared as text. Logs may only go to `/var/log/nginx`, and captures may not be used in log paths. `include` and `autoindex` are refused. `serve-path`, `read-path` and `cache-path` use `mode: deny`, so `root`, `alias`, `*_store` with any value but `off`, certificates, cache paths and the file paths `serve-path` checks are refused, and `include-arguments`, `include-path`, `alias-prefix-slash-mismatch` and the version-aware rules are off.
+Paths exist inside the proxy's container, so they are compared as text. Logs may only go to `/var/log/nginx`, and captures may not be used in log paths. `include` and `autoindex` are refused. `serve-path`, `read-path` and `cache-path` use `mode: deny`, so `root`, `alias`, `*_store` with any value but `off`, certificates, cache paths and the file paths `serve-path` checks are refused, and `include-arguments`, `include-path`, `alias-prefix-slash-mismatch` and the version-aware rules are off. `inherited-http-directive` is on, though it only finds something in a file checked with `Context: "http"`.
 
 ## Differences from dokku's own checks
 
@@ -42,6 +42,7 @@ These presets replace the checks in dokku's `nginx-vhosts` and `openresty-vhosts
 - `resolver` addresses on unix sockets are refused.
 - An include cycle is refused.
 - A `root` that requests with a uri not starting with `/` can reach, at the server level or in a regex or named location, must have its parent in a serve directory, so `root` naming a storage mount itself is refused there. The same goes for an `alias` without a trailing `/` in an exact, regex or named location outside a prefix location starting with `/`. See [serve-path](rules/serve-path.md).
+- In `dokku-app`, directives at the top level of the file that server and location blocks inherit, such as `deny`, `auth_basic` and `resolver`, and directives outside the directive tables other than `server`, `upstream`, `include` and the http-only `geoip2`, are refused, since every other app's servers in the same `http` block would inherit them.
 
 They allow some configs those checks refused:
 
