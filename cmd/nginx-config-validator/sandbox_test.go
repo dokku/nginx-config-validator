@@ -178,7 +178,7 @@ func TestSandboxWithDocker(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(serve, "conf"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	served := writeFile(t, serve, "conf/app.conf", "server {\n  listen 80;\n  root "+serve+";\n}\n")
+	served := writeFile(t, serve, "conf/app.conf", "server {\n  listen 80;\n  location / {\n    root "+serve+";\n  }\n}\n")
 	servePolicy := writeFile(t, dir, "serve.yml", "version: 1\npaths:\n  check: lexical\n  serve: ["+serve+"]\n")
 	standard := writeFile(t, dir, "standard.conf", "server {\n  listen 80;\n  access_log /var/log/nginx/app-access.log;\n  error_log /var/run/app-error.log;\n}\n")
 	logs := writeFile(t, dir, "logs.conf", "server {\n  listen 80;\n  access_log /var/log/nginx/app-access.log;\n  error_log /var/log/app/app-error.log;\n}\n")

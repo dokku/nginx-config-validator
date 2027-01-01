@@ -267,11 +267,7 @@ func (c *CheckCommand) runSandbox(ctx context.Context, p *policy.Policy, result 
 		}
 	}
 
-	distro := p.Nginx.Distro
-	if c.image != "" {
-		distro = ""
-	}
-	if err := opts.Prepare(ctx, distro); err != nil {
+	if err := opts.Prepare(ctx, p.Nginx.Distro); err != nil {
 		return sandboxError(err)
 	}
 	dirs, err := opts.BuildDirs(ctx)

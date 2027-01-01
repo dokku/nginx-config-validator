@@ -112,10 +112,12 @@ type Message struct {
 var messagePattern = regexp.MustCompile(`^nginx: \[(emerg|alert|crit|error|warn)\] (.*?)(?: in (/.*):([0-9]+))?$`)
 
 // Messages returns the errors nginx -t printed, one per line, with the wrapper config's path replaced by the entry's.
-// Output with no error line is returned as one message.
+// Warnings are left out, since nginx -t passes a config it only warns about. Output with no error line is returned as
+// one message, made of the lines that are not warnings, or of the warnings when there is nothing else.
 func (r *Result) Messages(entry string) []Message {
 	messages := []Message{}
 	other := []string{}
+	warnings := []string{}
 	for _, line := range strings.Split(r.Output, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || (r.Wrapper != "" && strings.Contains(line, "configuration file "+r.Wrapper)) {
@@ -124,6 +126,10 @@ func (r *Result) Messages(entry string) []Message {
 		match := messagePattern.FindStringSubmatch(line)
 		if match == nil {
 			other = append(other, line)
+			continue
+		}
+		if match[1] == "warn" {
+			warnings = append(warnings, line)
 			continue
 		}
 		message := Message{Text: match[2], File: entry}
@@ -137,6 +143,9 @@ func (r *Result) Messages(entry string) []Message {
 		messages = append(messages, message)
 	}
 	if len(messages) == 0 {
+		if len(other) == 0 {
+			other = warnings
+		}
 		messages = append(messages, Message{Text: strings.Join(other, "; "), File: entry})
 	}
 	return messages
@@ -349,7 +358,10 @@ func (o Options) BuildDirs(ctx context.Context) ([]string, error) {
 	defer cancel()
 	name := ContainerName()
 	defer o.remove(docker, name)
-	out, err := exec.CommandContext(ctx, docker, "run", "--rm", "--network", "none", "--name", name, "--label", Label,
+	uid, gid := o.ids()
+	out, err := exec.CommandContext(ctx, docker, "run", "--rm", "--read-only", "--network", "none", "--name", name,
+		"--label", Label, "--user", fmt.Sprintf("%d:%d", uid, gid), "--cap-drop", "ALL",
+		"--security-opt", "no-new-privileges", "--pids-limit", "64", "--memory", "256m",
 		"--entrypoint", "nginx", "--", o.Image, "-V").CombinedOutput()
 	if err != nil {
 		return nil, &CouldNotRun{Message: "unable to read the build paths of " + o.Image + ": " + strings.TrimSpace(string(out)), Err: err}

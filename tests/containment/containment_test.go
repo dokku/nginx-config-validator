@@ -150,10 +150,10 @@ func trace(t *testing.T, ctx context.Context, image string, config string) strin
 		_ = exec.Command("docker", "rm", "--force", name, tracer).Run()
 	})
 
-	docker(t, ctx, "run", "--detach", "--name", name, "--volume", config+":/etc/nginx/nginx.conf:ro", "--volume", srv+":/srv/app:ro",
+	docker(t, ctx, "run", "--detach", "--name", name, "--pids-limit", "256", "--memory", "512m", "--volume", config+":/etc/nginx/nginx.conf:ro", "--volume", srv+":/srv/app:ro",
 		"--entrypoint", "nginx", image, "-g", "daemon off;")
 	docker(t, ctx, "run", "--detach", "--name", tracer, "--pid", "container:"+name, "--network", "container:"+name,
-		"--cap-add", "SYS_PTRACE", straceImage, "sleep", "infinity")
+		"--pids-limit", "256", "--memory", "512m", "--cap-add", "SYS_PTRACE", straceImage, "sleep", "infinity")
 	docker(t, ctx, "exec", tracer, "sh", "-c", "for i in $(seq 50); do curl -s -o /dev/null http://127.0.0.1:8080/ && exit 0; sleep 0.2; done; exit 1")
 	docker(t, ctx, "exec", "--detach", tracer, "sh", "-c", `strace -f -y -e trace=%file -o /tmp/trace $(pgrep -f '^nginx: worker' | sed 's/^/-p /')`)
 	time.Sleep(2 * time.Second)

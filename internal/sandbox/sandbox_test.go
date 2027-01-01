@@ -242,20 +242,38 @@ func TestBuildDirs(t *testing.T) {
 	}
 }
 
+func TestBuildDirsRunsHardened(t *testing.T) {
+	docker, log := fakeDocker(t, "0", "0")
+	opts := Options{Docker: docker, Image: "nginx:mainline", Network: "bridge", UID: 0, GID: 0}
+	if _, err := opts.BuildDirs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	run := strings.Fields(calls(t, log)[0])
+	got := pairs(run)
+	for _, flag := range []string{"--read-only", "--network none", "--cap-drop ALL", "--security-opt no-new-privileges", "--pids-limit 64", "--memory 256m", fmt.Sprintf("--user %d:%d", NobodyID, NobodyID), "--label " + Label} {
+		if !got[flag] {
+			t.Errorf("nginx -V should run with %s: %v", flag, run)
+		}
+	}
+}
+
 func TestMessages(t *testing.T) {
 	result := &Result{Wrapper: "/c/.w.conf", Output: "nginx: [emerg] duplicate location \"/\" in /c/app.conf:4\nnginx: [emerg] unknown directive \"x\" in /c/.w.conf:2\nnginx: [warn] the \"user\" directive makes sense only if the master process runs with super-user privileges\nnginx: configuration file /c/.w.conf test failed"}
 	got := result.Messages("/c/app.conf")
 	want := []Message{
 		{Text: `duplicate location "/"`, File: "/c/app.conf", Line: 4},
 		{Text: `unknown directive "x"`, File: "/c/app.conf"},
-		{Text: `the "user" directive makes sense only if the master process runs with super-user privileges`, File: "/c/app.conf"},
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("got %+v\nwant %+v", got, want)
 	}
-	plain := (&Result{Output: "something\nelse"}).Messages("/c/app.conf")
+	plain := (&Result{Output: "something\nnginx: [warn] w in /c/app.conf:1\nelse"}).Messages("/c/app.conf")
 	if len(plain) != 1 || plain[0].Text != "something; else" {
-		t.Errorf("output without error lines should be one message: %+v", plain)
+		t.Errorf("output without error lines should be one message without the warnings: %+v", plain)
+	}
+	warned := (&Result{Output: "nginx: [warn] w in /c/app.conf:1"}).Messages("/c/app.conf")
+	if len(warned) != 1 || warned[0].Text != "nginx: [warn] w in /c/app.conf:1" {
+		t.Errorf("output with only warnings should be one message of them: %+v", warned)
 	}
 }
 
