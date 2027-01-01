@@ -20,6 +20,8 @@ var pickers = map[string]picker{
 	"off-or":       pickOffOr,
 	"named-or":     pickNamedOr,
 	"echo-flags":   pickEchoFlags,
+	"echo-args":    pickEchoArgs,
+	"echo-exec":    pickEchoExec,
 	"referers":     pickReferers,
 	"import":       pickImport,
 	"tilde-regex":  pickTildeRegex,
@@ -251,22 +253,79 @@ func pickNamedOr(args []string, entry *KindEntry) []Kind {
 	return kinds
 }
 
-// pickEchoFlags handles echo_subrequest and echo_subrequest_async: a method and a uri, then -q QUERY, -b BODY and
-// -f FILE options (echo/src/ngx_http_echo_subrequest.c: ngx_http_echo_parse_subrequest_spec)
-func pickEchoFlags(args []string, entry *KindEntry) []Kind {
-	kinds := repeat(KindLiteral, len(args))
-	if len(args) > 1 {
-		kinds[1] = KindURISplit
-	}
-	for i := 2; i < len(args); i++ {
-		if args[i] == "-f" && i+1 < len(args) {
-			kinds[i+1] = KindFilePath
-			i++
-		} else if (args[i] == "-q" || args[i] == "-b") && i+1 < len(args) {
-			i++
+// echoArgs returns the positions of the arguments an echo directive passes on after echo drops its own options, as
+// ngx_http_echo_eval_cmd_args does (echo/src/ngx_http_echo_util.c): while no argument has been passed on, a literal
+// of two or more characters starting with - is an option and is dropped, and one starting with -- ends the options
+// and is dropped too. An argument with a variable or an empty one ends the options and is passed on.
+func echoArgs(args []string) []int {
+	passed := []int{}
+	options := true
+	for i, arg := range args {
+		if options && arg != "" && !strings.Contains(arg, "$") {
+			if len(arg) > 1 && arg[0] == '-' {
+				if arg[1] == '-' {
+					options = false
+				}
+				continue
+			}
 		}
+		options = false
+		passed = append(passed, i)
+	}
+	return passed
+}
+
+// echoKinds gives the arguments echo passes on the kinds a function picks for them, and the options it drops the
+// literal kind
+func echoKinds(args []string, pick func(passed []string) []Kind) []Kind {
+	kinds := repeat(KindLiteral, len(args))
+	positions := echoArgs(args)
+	passed := make([]string, len(positions))
+	for i, position := range positions {
+		passed[i] = args[position]
+	}
+	for i, kind := range pick(passed) {
+		kinds[positions[i]] = kind
 	}
 	return kinds
+}
+
+// pickEchoArgs handles echo_location and echo_location_async: the entry's positional kinds, for the arguments left
+// once echo drops its options
+func pickEchoArgs(args []string, entry *KindEntry) []Kind {
+	return echoKinds(args, func(passed []string) []Kind {
+		return entry.positional(passed)
+	})
+}
+
+// pickEchoExec handles echo_exec: a uri or an @name, then a query, for the arguments left once echo drops its options
+func pickEchoExec(args []string, entry *KindEntry) []Kind {
+	return echoKinds(args, func(passed []string) []Kind {
+		return pickNamedOr(passed, entry)
+	})
+}
+
+// pickEchoFlags handles echo_subrequest and echo_subrequest_async. Once echo drops its options, the arguments left
+// are a method, a uri, then -q QUERY, -b BODY and -f FILE options (echo/src/ngx_http_echo_subrequest.c:
+// ngx_http_echo_parse_subrequest_spec). Those options are read after variables are expanded, so an option written with
+// a variable can turn out to be -f, and the argument after it is checked as a file.
+func pickEchoFlags(args []string, entry *KindEntry) []Kind {
+	return echoKinds(args, func(passed []string) []Kind {
+		kinds := repeat(KindLiteral, len(passed))
+		if len(passed) > 1 {
+			kinds[1] = KindURISplit
+		}
+		for i := 2; i+1 < len(passed); i += 2 {
+			switch {
+			case passed[i] == "-f" || strings.Contains(passed[i], "$"):
+				kinds[i+1] = KindFilePath
+			case passed[i] == "-q" || passed[i] == "-b":
+			default:
+				return kinds
+			}
+		}
+		return kinds
+	})
 }
 
 // pickReferers handles valid_referers: keywords and host masks, and ~ regexes that set no captures
@@ -308,19 +367,20 @@ func pickTildeRegex(args []string, entry *KindEntry) []Kind {
 	return kinds
 }
 
-// confCommandsWithoutFiles are the OpenSSL SSL_CONF commands whose value is not a file or directory; every other
-// command's value is checked as a file path (ngx_event_openssl.c: ngx_ssl_conf_commands)
+// confCommandsWithoutFiles are the OpenSSL SSL_CONF commands whose value is not a file or directory, in lower case;
+// every other command's value is checked as a file path (ngx_event_openssl.c: ngx_ssl_conf_commands). nginx sets
+// SSL_CONF_FLAG_FILE, so OpenSSL matches command names without regard to case.
 var confCommandsWithoutFiles = map[string]bool{
-	"CipherString": true, "Ciphersuites": true, "Options": true, "MinProtocol": true, "MaxProtocol": true,
-	"Protocol": true, "Curves": true, "Groups": true, "SignatureAlgorithms": true, "ClientSignatureAlgorithms": true,
-	"ECDHParameters": true, "NumTickets": true, "RecordPadding": true, "VerifyMode": true,
+	"cipherstring": true, "ciphersuites": true, "options": true, "minprotocol": true, "maxprotocol": true,
+	"protocol": true, "curves": true, "groups": true, "signaturealgorithms": true, "clientsignaturealgorithms": true,
+	"ecdhparameters": true, "numtickets": true, "recordpadding": true, "verifymode": true,
 }
 
 // pickConfCommand handles ssl_conf_command and its upstream forms: a command name, then a value that OpenSSL opens
 // when the command takes a file
 func pickConfCommand(args []string, entry *KindEntry) []Kind {
 	kinds := repeat(KindLiteral, len(args))
-	if len(args) > 1 && !confCommandsWithoutFiles[args[0]] {
+	if len(args) > 1 && !confCommandsWithoutFiles[strings.ToLower(args[0])] {
 		kinds[1] = KindFilePath
 	}
 	return kinds

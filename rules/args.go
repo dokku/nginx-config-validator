@@ -79,9 +79,22 @@ func (a Arg) PathPart() []analysis.Part {
 	return a.Parts
 }
 
-// Checked returns whether a node's directive is checked as a directive: entries of value blocks are not
+// Checked returns whether a node's directive is checked as a directive: entries of value blocks are not, nor the
+// entries of a geoip2 block
 func Checked(n *Node) bool {
+	if isGeoip2Entry(n) {
+		return false
+	}
 	return !n.InValueBlock && !n.CaptureContextOnly
+}
+
+// isGeoip2Entry returns whether a node is an entry of a geoip2 block: a variable name then lookup options, or
+// auto_reload, without a block of its own (ngx_http_geoip2_module.c: ngx_http_geoip2_parse_config)
+func isGeoip2Entry(n *Node) bool {
+	if n.Parent == nil || n.Parent.Name() != "geoip2" || n.IsBlock {
+		return false
+	}
+	return strings.HasPrefix(n.Name(), "$") || n.Name() == "auto_reload"
 }
 
 // Analysis returns what the variables of the config can hold, worked out from every statement, capture context

@@ -13,8 +13,12 @@ func TestEveryDirectiveIsClassified(t *testing.T) {
 
 func TestHandEntriesAreInTheTables(t *testing.T) {
 	for _, name := range HandEntries() {
-		if len(Lookup(name)) == 0 {
+		outside := kindEntries[name].OutsideTables
+		if !outside && len(Lookup(name)) == 0 {
 			t.Errorf("argkinds.yaml has %s, which is not in the tables", name)
+		}
+		if outside && len(Lookup(name)) > 0 {
+			t.Errorf("argkinds.yaml marks %s as outside the tables, but the tables have it", name)
 		}
 	}
 }
