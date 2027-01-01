@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode"
 
 	"github.com/dokku/nginx-config-validator/policy"
 	"github.com/dokku/nginx-config-validator/rules"
@@ -60,16 +61,28 @@ func writeText(w io.Writer, r *validator.Report, quiet bool) error {
 	return err
 }
 
-// escapeText escapes control characters, so a value from a config or policy cannot start a new line of text output
-// or send terminal escape sequences
+// escapeText escapes control characters, Unicode format characters and the line and paragraph separators, so a value
+// from a config or policy cannot start a new line of text output, reorder it or send terminal escape sequences. Other
+// non-ASCII letters are printed as they are.
 func escapeText(s string) string {
+	return escapeHidden(s, "")
+}
+
+// escapeHidden escapes the characters escapeText escapes, except those in keep: a control character below U+00A0 as
+// \xNN, and any other as \u{NNNN}
+func escapeHidden(s string, keep string) string {
 	var b strings.Builder
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+		switch {
+		case strings.ContainsRune(keep, r):
+			b.WriteRune(r)
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0):
 			fmt.Fprintf(&b, `\x%02x`, r)
-			continue
+		case r == 0x2028 || r == 0x2029 || unicode.Is(unicode.Cf, r):
+			fmt.Fprintf(&b, `\u{%04X}`, r)
+		default:
+			b.WriteRune(r)
 		}
-		b.WriteRune(r)
 	}
 	return b.String()
 }
@@ -102,12 +115,12 @@ func writeGitHub(w io.Writer, r *validator.Report) error {
 
 // escapeGitHubData escapes a workflow command message
 func escapeGitHubData(s string) string {
-	return strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A").Replace(s)
+	return strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A").Replace(escapeHidden(s, "\r\n"))
 }
 
 // escapeGitHubProperty escapes a workflow command property value
 func escapeGitHubProperty(s string) string {
-	return strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A", ":", "%3A", ",", "%2C").Replace(s)
+	return strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A", ":", "%3A", ",", "%2C").Replace(escapeHidden(s, "\r\n"))
 }
 
 // sarif* are the parts of a SARIF 2.1.0 log this tool writes

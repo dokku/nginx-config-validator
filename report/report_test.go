@@ -113,3 +113,31 @@ func TestUnknownFormat(t *testing.T) {
 		t.Error("expected an unknown format to fail")
 	}
 }
+
+func TestHiddenCharactersAreEscaped(t *testing.T) {
+	forged := &validator.Report{Allowed: false, Findings: []validator.Finding{
+		{RuleID: "serve-path", Risk: policy.RiskHigh, Action: policy.ActionRefuse, Message: "root /srv/a\u2028fake.conf:9: allowed \u202e x\u200b\u2029 café", File: "/etc/nginx/\u202eapp.conf", Line: 1},
+	}}
+
+	var text bytes.Buffer
+	if err := Write(&text, "text", forged, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	want := "/etc/nginx/\\u{202E}app.conf:1: refuse: root /srv/a\\u{2028}fake.conf:9: allowed \\u{202E} x\\u{200B}\\u{2029} café [serve-path, risk high]\n"
+	if !strings.HasPrefix(text.String(), want) {
+		t.Errorf("text got %q, want it to start with %q", text.String(), want)
+	}
+
+	var github bytes.Buffer
+	if err := Write(&github, "github", forged, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []rune{'\u2028', '\u2029', '\u202e', '\u200b'} {
+		if strings.ContainsRune(github.String(), r) {
+			t.Errorf("github output holds U+%04X: %q", r, github.String())
+		}
+	}
+	if !strings.Contains(github.String(), "café") || !strings.Contains(github.String(), "file=/etc/nginx/\\u{202E}app.conf") {
+		t.Errorf("github output = %q", github.String())
+	}
+}
