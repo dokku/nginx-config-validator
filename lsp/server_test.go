@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -128,21 +129,39 @@ func (c *client) answers(t *testing.T) {
 // next returns the next diagnostics published for a file, keeping those published for other files for later calls
 func (c *client) next(t *testing.T, file string) []protocol.Diagnostic {
 	t.Helper()
+	return c.nextParams(t, file).Diagnostics
+}
+
+// nextParams returns the next publish for a file, keeping those for other files for later calls
+func (c *client) nextParams(t *testing.T, file string) *protocol.PublishDiagnosticsParams {
+	t.Helper()
 	want := uri.File(file)
 	if held := c.held[want]; len(held) > 0 {
 		c.held[want] = held[1:]
-		return held[0].Diagnostics
+		return held[0]
 	}
 	timeout := time.After(10 * time.Second)
 	for {
 		select {
 		case params := <-c.diagnostics:
 			if params.URI == want {
-				return params.Diagnostics
+				return params
 			}
 			c.held[params.URI] = append(c.held[params.URI], params)
 		case <-timeout:
 			t.Fatalf("no diagnostics for %s", file)
+		}
+	}
+}
+
+// ownCheck returns the diagnostics of the next publish for a document that comes from its own check of a version,
+// skipping publishes from other documents' checks
+func (c *client) ownCheck(t *testing.T, file string, version int32) []protocol.Diagnostic {
+	t.Helper()
+	for {
+		params := c.nextParams(t, file)
+		if v, ok := params.Version.Get(); ok && v == version {
+			return params.Diagnostics
 		}
 	}
 }
@@ -391,7 +410,7 @@ func TestSharedIncludedFile(t *testing.T) {
 		t.Fatalf("included file diagnostics = %v", codes(got))
 	}
 	c.open(t, included, 1, "root /etc;\n")
-	if got := c.next(t, included); len(got) != 1 {
+	if got := c.ownCheck(t, included, 1); len(got) != 1 {
 		t.Fatalf("the same finding from two documents gave %v", codes(got))
 	}
 	c.closeFile(t, file)
@@ -480,5 +499,118 @@ func TestStaleChecksAreDropped(t *testing.T) {
 	case v := <-started:
 		t.Errorf("an extra check of version %d ran", v)
 	default:
+	}
+}
+
+func TestFixingAnIncludedFileClearsItsFindings(t *testing.T) {
+	dir := tempDir(t)
+	included := writeFile(t, filepath.Join(dir, "conf.d", "inc.conf"), "root /etc;\n")
+	file := writeFile(t, filepath.Join(dir, "main.conf"), "include conf.d/*.conf;\n")
+	c := startServer(t, "version: 1\npaths:\n  include: ["+filepath.Join(dir, "conf.d")+"]\n  serve: [/srv]\n", Options{Context: "server"})
+
+	c.open(t, included, 1, "root /etc;\n")
+	if got := c.ownCheck(t, included, 1); len(got) != 1 {
+		t.Fatalf("inc.conf v1 gave %v", codes(got))
+	}
+	c.open(t, file, 1, "include conf.d/*.conf;\n")
+	c.ownCheck(t, file, 1)
+	if params := c.nextParams(t, included); len(params.Diagnostics) != 1 {
+		t.Fatalf("main.conf's check gave inc.conf %v", codes(params.Diagnostics))
+	} else if v, ok := params.Version.Get(); ok {
+		t.Errorf("main.conf's check published inc.conf with version %d, want none", v)
+	}
+
+	c.change(t, included, 2, "\n\nroot /srv;\n")
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case <-deadline:
+			t.Fatal("inc.conf kept a finding from a check of its old text")
+		default:
+		}
+		params := c.nextParams(t, included)
+		for _, d := range params.Diagnostics {
+			if d.Range.Start.Line == 0 {
+				if v, ok := params.Version.Get(); ok && v == 2 {
+					t.Fatalf("inc.conf v2 was published with a finding on line 1 from its old text")
+				}
+			}
+		}
+		if len(params.Diagnostics) == 0 {
+			return
+		}
+	}
+}
+
+func TestUnopenedDocuments(t *testing.T) {
+	dir := tempDir(t)
+	included := writeFile(t, filepath.Join(dir, "conf.d", "inc.conf"), "root /srv;\n")
+	file := writeFile(t, filepath.Join(dir, "main.conf"), "include conf.d/*.conf;\n")
+	c := startServer(t, "version: 1\npaths:\n  include: ["+filepath.Join(dir, "conf.d")+"]\n  serve: [/srv]\n", Options{Context: "server"})
+
+	c.change(t, included, 2, "root /etc;\n")
+	text := "root /etc;\n"
+	if err := c.conn.Notify(context.Background(), protocol.MethodTextDocumentDidSave, &protocol.DidSaveTextDocumentParams{
+		TextDocument: protocol.TextDocumentIdentifier{URI: uri.File(included)},
+		Text:         &text,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.next(t, included); len(got) != 0 {
+		t.Fatalf("saving an unopened file gave %v, want the file on disk checked", codes(got))
+	}
+
+	c.open(t, file, 1, "include conf.d/*.conf;\n")
+	if got := c.ownCheck(t, file, 1); len(got) != 0 {
+		t.Fatalf("main.conf gave %v", codes(got))
+	}
+	c.answers(t)
+	for len(c.diagnostics) > 0 {
+		params := <-c.diagnostics
+		c.held[params.URI] = append(c.held[params.URI], params)
+	}
+	for _, params := range c.held[uri.File(included)] {
+		if len(params.Diagnostics) != 0 {
+			t.Fatalf("main.conf's check read text sent for an unopened file: %v", codes(params.Diagnostics))
+		}
+	}
+}
+
+func TestClosePublishesAfterAnOlderPublish(t *testing.T) {
+	dir := tempDir(t)
+	file := writeFile(t, filepath.Join(dir, "app.conf"), "root /srv;\n")
+	held := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	beforeNotify = func(target uri.URI, checked uri.URI) {
+		if checked == uri.File(file) {
+			once.Do(func() {
+				close(held)
+				<-release
+			})
+		}
+	}
+	t.Cleanup(func() { beforeNotify = nil })
+	c := startServer(t, "version: 1\npaths:\n  serve: [/srv]\n", Options{Context: "server"})
+
+	c.open(t, file, 1, "root /etc;\n")
+	<-held
+	c.closeFile(t, file)
+	time.AfterFunc(300*time.Millisecond, func() { close(release) })
+
+	last := c.next(t, file)
+	for {
+		select {
+		case params := <-c.diagnostics:
+			if params.URI == uri.File(file) {
+				last = params.Diagnostics
+			}
+			continue
+		case <-time.After(time.Second):
+		}
+		break
+	}
+	if len(last) != 0 {
+		t.Fatalf("the last publish after close was %v, want it empty", codes(last))
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -61,17 +62,23 @@ type Server struct {
 	overlay *Overlay
 	conn    jsonrpc2.Conn
 
-	mu       sync.Mutex
-	docs     map[uri.URI]*document
-	findings map[uri.URI]map[uri.URI][]protocol.Diagnostic
-	pending  []uri.URI
-	queued   map[uri.URI]bool
-	running  uri.URI
-	cancel   context.CancelFunc
-	wake     chan struct{}
-	stopped  bool
-	shutdown bool
-	exited   bool
+	pubMu sync.Mutex
+
+	mu        sync.Mutex
+	docs      map[uri.URI]*document
+	transient map[uri.URI]bool
+	reads     map[uri.URI]map[string]bool
+	gen       map[string]uint64
+	dirty     map[uri.URI]map[uri.URI]bool
+	findings  map[uri.URI]map[uri.URI][]protocol.Diagnostic
+	pending   []uri.URI
+	queued    map[uri.URI]bool
+	running   uri.URI
+	cancel    context.CancelFunc
+	wake      chan struct{}
+	stopped   bool
+	shutdown  bool
+	exited    bool
 }
 
 // Serve runs a server over a stream, usually stdin and stdout, until the client sends exit, the stream ends or ctx
@@ -79,12 +86,16 @@ type Server struct {
 // returns ErrExitWithoutShutdown when the client sent exit without shutdown.
 func Serve(ctx context.Context, stream io.ReadWriteCloser, overlay *Overlay, options Options) error {
 	s := &Server{
-		options:  options,
-		overlay:  overlay,
-		docs:     map[uri.URI]*document{},
-		findings: map[uri.URI]map[uri.URI][]protocol.Diagnostic{},
-		queued:   map[uri.URI]bool{},
-		wake:     make(chan struct{}, 1),
+		options:   options,
+		overlay:   overlay,
+		docs:      map[uri.URI]*document{},
+		transient: map[uri.URI]bool{},
+		reads:     map[uri.URI]map[string]bool{},
+		gen:       map[string]uint64{},
+		dirty:     map[uri.URI]map[uri.URI]bool{},
+		findings:  map[uri.URI]map[uri.URI][]protocol.Diagnostic{},
+		queued:    map[uri.URI]bool{},
+		wake:      make(chan struct{}, 1),
 	}
 	s.conn = jsonrpc2.NewConn(jsonrpc2.NewStream(stream))
 	workerDone := make(chan struct{})
@@ -158,7 +169,7 @@ func (s *Server) dispatch(ctx context.Context, req *jsonrpc2.Request) (any, erro
 			return nil, invalidParams(err)
 		}
 		text := params.TextDocument.Text
-		return nil, s.update(params.TextDocument.URI, &params.TextDocument.Version, &text, false)
+		return nil, s.update(params.TextDocument.URI, &params.TextDocument.Version, &text, false, updateOpen)
 	case protocol.MethodTextDocumentDidChange:
 		var params protocol.DidChangeTextDocumentParams
 		if err := jsonrpc2.DefaultCodec.Unmarshal(req.Params(), &params); err != nil {
@@ -179,13 +190,13 @@ func (s *Server) dispatch(ctx context.Context, req *jsonrpc2.Request) (any, erro
 		if partial {
 			s.logMessage(ctx, protocol.MessageTypeWarning, fmt.Sprintf("%s: a change to part of the document cannot be applied, so it is checked as saved on disk", params.TextDocument.URI))
 		}
-		return nil, s.update(params.TextDocument.URI, &params.TextDocument.Version, text, partial)
+		return nil, s.update(params.TextDocument.URI, &params.TextDocument.Version, text, partial, updateChange)
 	case protocol.MethodTextDocumentDidSave:
 		var params protocol.DidSaveTextDocumentParams
 		if err := jsonrpc2.DefaultCodec.Unmarshal(req.Params(), &params); err != nil {
 			return nil, invalidParams(err)
 		}
-		return nil, s.update(params.TextDocument.URI, nil, params.Text, false)
+		return nil, s.update(params.TextDocument.URI, nil, params.Text, false, updateSave)
 	case protocol.MethodTextDocumentDidClose:
 		var params protocol.DidCloseTextDocumentParams
 		if err := jsonrpc2.DefaultCodec.Unmarshal(req.Params(), &params); err != nil {
@@ -224,9 +235,24 @@ func (s *Server) initialize() *protocol.InitializeResult {
 	}
 }
 
+// updateKind says which notification an update comes from
+type updateKind int
+
+const (
+	// updateOpen is didOpen, which starts serving a document
+	updateOpen updateKind = iota
+
+	// updateChange is didChange, which only applies to open documents
+	updateChange
+
+	// updateSave is didSave, which checks a document that is not open from disk, without opening it
+	updateSave
+)
+
 // update records a document's version and text, when given, and queues a check of it. With fromDisk, the document's
-// text is dropped and its checks read the file from disk.
-func (s *Server) update(doc uri.URI, version *int32, text *string, fromDisk bool) error {
+// text is dropped and its checks read the file from disk. A change to a document that is not open is refused, and a
+// save of one queues a check of the file on disk without opening it.
+func (s *Server) update(doc uri.URI, version *int32, text *string, fromDisk bool, kind updateKind) error {
 	if !doc.IsFile() {
 		return nil
 	}
@@ -239,6 +265,15 @@ func (s *Server) update(doc uri.URI, version *int32, text *string, fromDisk bool
 	defer s.mu.Unlock()
 	d := s.docs[doc]
 	if d == nil {
+		switch kind {
+		case updateChange:
+			return fmt.Errorf("%s is not open", doc)
+		case updateSave:
+			s.transient[doc] = true
+			s.invalidateLocked(name)
+			s.enqueueLocked(doc)
+			return nil
+		}
 		d = &document{}
 		s.docs[doc] = d
 	}
@@ -253,8 +288,40 @@ func (s *Server) update(doc uri.URI, version *int32, text *string, fromDisk bool
 		d.text = text
 		s.overlay.Set(name, []byte(*text))
 	}
+	s.invalidateLocked(name)
 	s.enqueueLocked(doc)
 	return nil
+}
+
+// invalidateLocked applies the rule that a file's diagnostics only come from checks that read its current text: when
+// a file changes, every document whose latest check read it loses its findings, which are published again after its
+// next check, and is queued to be checked again. The caller holds s.mu.
+func (s *Server) invalidateLocked(name string) {
+	s.gen[name]++
+	for doc, read := range s.reads {
+		if !read[name] {
+			continue
+		}
+		for target, byDoc := range s.findings {
+			if _, ok := byDoc[doc]; ok {
+				delete(byDoc, doc)
+				s.markDirtyLocked(doc, target)
+			}
+		}
+		if s.docs[doc] == nil {
+			s.transient[doc] = true
+		}
+		s.enqueueLocked(doc)
+	}
+}
+
+// markDirtyLocked records that a document's findings were removed from a target, so its next publish covers the
+// target. The caller holds s.mu.
+func (s *Server) markDirtyLocked(doc uri.URI, target uri.URI) {
+	if s.dirty[doc] == nil {
+		s.dirty[doc] = map[uri.URI]bool{}
+	}
+	s.dirty[doc][target] = true
 }
 
 // enqueueLocked queues a check of a document, cancelling its running check. The caller holds s.mu.
@@ -281,11 +348,19 @@ func (s *Server) close(ctx context.Context, doc uri.URI) error {
 	if !doc.IsFile() {
 		return nil
 	}
-	if name, err := nginxconfig.FSPath(doc.FsPath()); err == nil {
-		s.overlay.Delete(name)
-	}
+	name, nameErr := nginxconfig.FSPath(doc.FsPath())
 	s.mu.Lock()
+	if _, open := s.docs[doc]; !open {
+		s.mu.Unlock()
+		return nil
+	}
 	delete(s.docs, doc)
+	delete(s.reads, doc)
+	delete(s.transient, doc)
+	if nameErr == nil {
+		s.overlay.Delete(name)
+		s.invalidateLocked(name)
+	}
 	if s.running == doc && s.cancel != nil {
 		s.cancel()
 	}
@@ -299,6 +374,10 @@ func (s *Server) close(ctx context.Context, doc uri.URI) error {
 		}
 	}
 	targets := []uri.URI{}
+	for target := range s.dirty[doc] {
+		targets = append(targets, target)
+	}
+	delete(s.dirty, doc)
 	for target, byDoc := range s.findings {
 		if _, ok := byDoc[doc]; ok {
 			delete(byDoc, doc)
@@ -306,7 +385,7 @@ func (s *Server) close(ctx context.Context, doc uri.URI) error {
 		}
 	}
 	s.mu.Unlock()
-	return s.republish(ctx, targets, newLineLengths(s.texts()))
+	return s.republish(ctx, targets, newLineLengths(s.texts()), "", 0, false)
 }
 
 // stop stops the worker: it takes no more checks and cancels the running one
@@ -325,8 +404,12 @@ func (s *Server) stop() {
 	}
 }
 
-// beforeCheck and afterCheck are called by the worker around each check, for tests
-var beforeCheck, afterCheck func(doc uri.URI, version int32)
+// beforeCheck and afterCheck are called by the worker around each check, and beforeNotify before each publish while
+// publishes are serialised, for tests
+var (
+	beforeCheck, afterCheck func(doc uri.URI, version int32)
+	beforeNotify            func(target uri.URI, checked uri.URI)
+)
 
 // work checks queued documents one at a time until the server stops
 func (s *Server) work(ctx context.Context) {
@@ -349,11 +432,20 @@ func (s *Server) work(ctx context.Context) {
 		s.pending = s.pending[1:]
 		delete(s.queued, doc)
 		d := s.docs[doc]
-		if d == nil {
+		transient := d == nil && s.transient[doc]
+		delete(s.transient, doc)
+		if d == nil && !transient {
 			s.mu.Unlock()
 			continue
 		}
-		version := d.version
+		var version int32
+		if d != nil {
+			version = d.version
+		}
+		gens := make(map[string]uint64, len(s.gen))
+		for name, gen := range s.gen {
+			gens[name] = gen
+		}
 		checkCtx, cancel := context.WithCancel(ctx)
 		s.running, s.cancel = doc, cancel
 		s.mu.Unlock()
@@ -361,7 +453,7 @@ func (s *Server) work(ctx context.Context) {
 		if beforeCheck != nil {
 			beforeCheck(doc, version)
 		}
-		s.checkSafely(checkCtx, doc, version)
+		s.checkSafely(checkCtx, doc, version, transient, gens)
 		if afterCheck != nil {
 			afterCheck(doc, version)
 		}
@@ -374,20 +466,21 @@ func (s *Server) work(ctx context.Context) {
 }
 
 // checkSafely checks a document, logging a panic instead of ending the process
-func (s *Server) checkSafely(ctx context.Context, doc uri.URI, version int32) {
+func (s *Server) checkSafely(ctx context.Context, doc uri.URI, version int32, transient bool, gens map[string]uint64) {
 	defer func() {
 		if r := recover(); r != nil {
 			s.logMessage(context.Background(), protocol.MessageTypeError, fmt.Sprintf("%s: the check failed: %v", doc, r))
 		}
 	}()
-	if err := s.check(ctx, doc, version); err != nil {
+	if err := s.check(ctx, doc, version, transient, gens); err != nil {
 		s.logMessage(context.Background(), protocol.MessageTypeError, fmt.Sprintf("%s: %v", doc, err))
 	}
 }
 
-// check checks a document and publishes its findings, each on the file it is in, unless the check was cancelled or
-// the document changed while it ran
-func (s *Server) check(ctx context.Context, doc uri.URI, version int32) error {
+// check checks a document and publishes its findings, each on the file it is in. The result is dropped when the check
+// was cancelled, the document changed while it ran, or any file it read changed since it started, in which case the
+// document is queued again.
+func (s *Server) check(ctx context.Context, doc uri.URI, version int32, transient bool, gens map[string]uint64) error {
 	file := doc.FsPath()
 	confRoot := s.options.ConfRoot
 	if confRoot == "" {
@@ -397,9 +490,13 @@ func (s *Server) check(ctx context.Context, doc uri.URI, version int32) error {
 	if contextName == "" {
 		contextName = "main"
 	}
-	report, err := validator.Check(ctx, validator.Input{FS: s.overlay, Entry: file, Context: contextName, ConfRoot: confRoot}, s.options.Policy)
+	fsys := &recordingFS{Overlay: s.overlay, read: map[string]bool{}}
+	report, err := validator.Check(ctx, validator.Input{FS: fsys, Entry: file, Context: contextName, ConfRoot: confRoot}, s.options.Policy)
 	if ctx.Err() != nil {
 		return nil
+	}
+	if name, nameErr := nginxconfig.FSPath(file); nameErr == nil {
+		fsys.read[name] = true
 	}
 
 	lengths := newLineLengths(s.texts())
@@ -419,10 +516,21 @@ func (s *Server) check(ctx context.Context, doc uri.URI, version int32) error {
 
 	s.mu.Lock()
 	d := s.docs[doc]
-	if d == nil || d.version != version || s.queued[doc] || s.stopped {
+	if s.stopped || s.queued[doc] || (!transient && (d == nil || d.version != version)) || (transient && d != nil) {
 		s.mu.Unlock()
 		return nil
 	}
+	for name := range fsys.read {
+		if s.gen[name] != gens[name] {
+			if d == nil {
+				s.transient[doc] = true
+			}
+			s.enqueueLocked(doc)
+			s.mu.Unlock()
+			return nil
+		}
+	}
+	s.reads[doc] = fsys.read
 	targets := []uri.URI{}
 	current := map[uri.URI]bool{}
 	for f, diagnostics := range byFile {
@@ -440,8 +548,14 @@ func (s *Server) check(ctx context.Context, doc uri.URI, version int32) error {
 			targets = append(targets, target)
 		}
 	}
+	for target := range s.dirty[doc] {
+		if !current[target] {
+			targets = append(targets, target)
+		}
+	}
+	delete(s.dirty, doc)
 	s.mu.Unlock()
-	return s.republish(ctx, targets, lengths)
+	return s.republish(ctx, targets, lengths, doc, version, !transient)
 }
 
 // texts returns a snapshot of the open documents' texts
@@ -457,9 +571,14 @@ func (s *Server) texts() map[uri.URI]string {
 	return texts
 }
 
-// republish publishes, for each target file, the findings every open document's latest check put on it, at most
-// MaxDiagnostics of them
-func (s *Server) republish(ctx context.Context, targets []uri.URI, lengths *lineLengths) error {
+// republish publishes, for each target file, the findings every document's latest check put on it, at most
+// MaxDiagnostics of them. Publishes are serialised from reading the findings through sending them, so an older set
+// cannot arrive after a newer one, and a republish that started finishes every target even when its check is then
+// cancelled. Only the checked document's own diagnostics carry a version, the one its check read.
+func (s *Server) republish(ctx context.Context, targets []uri.URI, lengths *lineLengths, checked uri.URI, version int32, hasVersion bool) error {
+	s.pubMu.Lock()
+	defer s.pubMu.Unlock()
+	ctx = context.WithoutCancel(ctx)
 	sort.Slice(targets, func(i, j int) bool { return targets[i] < targets[j] })
 	var first error
 	for _, target := range targets {
@@ -489,21 +608,42 @@ func (s *Server) republish(ctx context.Context, targets []uri.URI, lengths *line
 		if len(s.findings[target]) == 0 {
 			delete(s.findings, target)
 		}
-		params := &protocol.PublishDiagnosticsParams{URI: target}
-		if d := s.docs[target]; d != nil {
-			params.Version = protocol.NewOptional(d.version)
-		}
 		s.mu.Unlock()
 
+		params := &protocol.PublishDiagnosticsParams{URI: target}
+		if hasVersion && target == checked {
+			params.Version = protocol.NewOptional(version)
+		}
 		if left > 0 {
 			diagnostics = append(diagnostics, diagnostic(1, lengths.get(target.FsPath(), 1), protocol.DiagnosticSeverityWarning, "", "", fmt.Sprintf("%d more findings in this file are not shown", left)))
 		}
 		params.Diagnostics = diagnostics
+		if beforeNotify != nil {
+			beforeNotify(target, checked)
+		}
 		if err := s.conn.Notify(ctx, protocol.MethodTextDocumentPublishDiagnostics, params); err != nil && first == nil {
 			first = err
 		}
 	}
 	return first
+}
+
+// recordingFS is the overlay for one check, recording the io/fs paths the check opens
+type recordingFS struct {
+	*Overlay
+	read map[string]bool
+}
+
+// Open opens a file and records its path
+func (f *recordingFS) Open(name string) (fs.File, error) {
+	f.read[name] = true
+	return f.Overlay.Open(name)
+}
+
+// Stat describes a file and records its path
+func (f *recordingFS) Stat(name string) (fs.FileInfo, error) {
+	f.read[name] = true
+	return f.Overlay.Stat(name)
 }
 
 // diagnostic builds a diagnostic that covers a 1-based line of a file, or the first line when line is 0, up to the
