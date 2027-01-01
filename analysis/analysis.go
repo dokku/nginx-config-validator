@@ -21,8 +21,10 @@ const (
 	// ClassRoot variables hold the effective root or alias: $document_root and $realpath_root
 	ClassRoot
 
-	// ClassURI variables hold the normalized request uri, which starts with / and has no dot segments: $uri,
-	// $document_uri, and $fastcgi_script_name and $fastcgi_path_info unless a fastcgi_split_path_info can break them
+	// ClassURI variables hold the normalized request uri, which has no .. segment but need not start with /: an
+	// internal redirect, such as one a backend asks for with X-Accel-Redirect, can set any uri
+	// ngx_http_parse_unsafe_uri accepts, such as -other/file or ./file. They are $uri, $document_uri, and
+	// $fastcgi_script_name and $fastcgi_path_info unless a fastcgi_split_path_info can break them.
 	ClassURI
 )
 
@@ -69,6 +71,19 @@ type Analysis struct {
 
 	// scriptNameEmpty is set when a fastcgi_split_path_info regex can set $fastcgi_script_name to an empty first group
 	scriptNameEmpty bool
+
+	// slashURI is set for values evaluated where the uri starts with /, inside a prefix or exact location whose name
+	// does
+	slashURI bool
+}
+
+// WithSlashURI returns the analysis for values evaluated where the uri is known to start with /: inside a prefix or
+// exact location whose name starts with /, which only such uris match. Elsewhere, such as at the server level or in a
+// regex or named location, an internal redirect can bring a uri that does not.
+func (a *Analysis) WithSlashURI() *Analysis {
+	copied := *a
+	copied.slashURI = true
+	return &copied
 }
 
 // New returns an empty analysis for a config that runs on nginx nginxMin or later; empty means the oldest supported

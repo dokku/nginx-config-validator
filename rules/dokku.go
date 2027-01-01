@@ -195,7 +195,7 @@ var servePath = rule{
 				c.Report(n, "%s %s may not start with a variable that holds the root itself", n.Name(), arg.Value)
 				continue
 			}
-			limit := containment{dirs: c.Policy.Paths.Serve, root: true}
+			limit := containment{dirs: c.Policy.Paths.Serve, root: true, node: n}
 			if strings.HasSuffix(n.Name(), "_param") {
 				limit.checker = c.lexical()
 			}
@@ -206,14 +206,38 @@ var servePath = rule{
 			if n.Name() == "alias" {
 				checkAliasParent(c, n, arg)
 			}
+			if n.Name() == "root" && !slashLocation(n) {
+				checkRootAppend(c, n, arg)
+			}
 		}
 	},
 }
 
-// checkAliasParent checks that an alias without a trailing / in a prefix location has its parent in paths.serve,
-// since the location prefix also matches longer names, which nginx appends to the alias
+// checkRootAppend checks a root that requests with any uri can reach. nginx drops a trailing / from root and
+// appends the uri as text, and an internal redirect, such as one a backend asks for with X-Accel-Redirect, can set a
+// uri that does not start with /, so root /srv/app can name /srv/app-other. The directory holding the root's last
+// segment must be allowed.
+func checkRootAppend(c *Context, n *Node, arg Arg) {
+	parts := append([]analysis.Part{}, arg.Parts...)
+	if last := len(parts) - 1; last >= 0 && !parts[last].IsVar() {
+		trimmed := strings.TrimRight(parts[last].Text, "/")
+		if trimmed == "" && last > 0 {
+			parts = parts[:last]
+		} else if trimmed != "" {
+			parts[last] = analysis.Part{Text: trimmed}
+		}
+	}
+	parts = append(parts, analysis.Part{Var: "uri"})
+	if ok, why := c.contained(parts, containment{dirs: c.Policy.Paths.Serve, root: true}); !ok {
+		c.Report(n, "root %s must have its parent in an allowed directory here, since nginx appends a uri that need not start with /, which can name a sibling of the root: %s", arg.Value, why)
+	}
+}
+
+// checkAliasParent checks that an alias without a trailing / has its parent in paths.serve where nginx appends text
+// to it: in a prefix location, since the prefix also matches longer names, and in a regex location that try_files
+// applies to, since try_files appends the file it found and the uri there need not start with /
 func checkAliasParent(c *Context, n *Node, arg Arg) {
-	if _, ok := locationPrefix(c, n); !ok {
+	if _, ok := locationPrefix(c, n); !ok && (slashLocation(n) || !tryFilesApplies(n)) {
 		return
 	}
 	static := withoutVariables(arg.Parts)
@@ -222,8 +246,20 @@ func checkAliasParent(c *Context, n *Node, arg Arg) {
 	}
 	parent := static[:strings.LastIndexByte(static, '/')+1]
 	if ok, _ := c.contained([]analysis.Part{{Text: parent}}, containment{dirs: c.Policy.Paths.Serve}); !ok {
-		c.Report(n, "alias %s without a trailing / must have its parent in an allowed directory, since its location prefix also matches longer names", arg.Value)
+		c.Report(n, "alias %s without a trailing / must have its parent in an allowed directory, since nginx appends the rest of the uri to it", arg.Value)
 	}
+}
+
+// tryFilesApplies returns whether a try_files in the statement's block or one enclosing it can apply to the statement
+func tryFilesApplies(n *Node) bool {
+	for p := n.Parent; p != nil; p = p.Parent {
+		for _, child := range p.Children {
+			if child.Name() == "try_files" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // withoutVariables returns a value with every variable empty
@@ -289,14 +325,14 @@ func checkReadArg(c *Context, n *Node, arg Arg, mode string) {
 	}
 	if mode == "caller-readable" && len(analysis.Variables(parts)) == 0 {
 		path := withoutVariables(parts)
-		if ok, why := c.contained(parts, containment{dirs: []string{"/"}}); !ok {
+		if ok, why := c.contained(parts, containment{dirs: []string{"/"}, node: n}); !ok {
 			c.Report(n, "%s path %s is not allowed: %s", n.Name(), arg.Value, why)
 		} else if !c.readable(path) {
 			c.Report(n, "%s path %s is not readable", n.Name(), arg.Value)
 		}
 		return
 	}
-	if ok, why := c.contained(parts, containment{dirs: c.Policy.Paths.Read}); !ok {
+	if ok, why := c.contained(parts, containment{dirs: c.Policy.Paths.Read, node: n}); !ok {
 		c.Report(n, "%s path %s is not allowed: %s", n.Name(), arg.Value, why)
 	}
 }
@@ -329,7 +365,7 @@ var logPath = rule{
 					}
 				}
 			}
-			if ok, why := c.contained(arg.Parts, containment{dirs: c.Policy.Paths.Log, strict: true}); !ok {
+			if ok, why := c.contained(arg.Parts, containment{dirs: c.Policy.Paths.Log, strict: true, node: n}); !ok {
 				c.Report(n, "%s path %s is not allowed: %s", n.Name(), arg.Value, why)
 			}
 		}
@@ -361,7 +397,7 @@ var cachePath = rule{
 				c.Report(n, "%s path %s may not use variables", n.Name(), arg.Value)
 				continue
 			}
-			if ok, why := c.contained(arg.Parts, containment{dirs: c.Policy.Paths.Cache, strict: true}); !ok {
+			if ok, why := c.contained(arg.Parts, containment{dirs: c.Policy.Paths.Cache, strict: true, node: n}); !ok {
 				c.Report(n, "%s path %s is not allowed: %s", n.Name(), arg.Value, why)
 			}
 		}
@@ -484,7 +520,7 @@ var dotSegmentInPath = rule{
 		if !Checked(n) {
 			return
 		}
-		a := c.Analysis()
+		a := c.AnalysisAt(n)
 		classified := directives.Classified(n.Name())
 		for _, arg := range Args(c, n) {
 			if !pathKinds[arg.Kind] {
@@ -506,7 +542,7 @@ var dotSegmentInPath = rule{
 				}
 				continue
 			}
-			if uriKinds[arg.Kind] && classified && !a.StartsAbsolute(parts) {
+			if uriKinds[arg.Kind] && classified && !a.KeepsURIStart(parts) {
 				c.Report(n, "%s %s must start with / or $uri, so the request uri stays absolute", n.Name(), arg.Value)
 			}
 		}

@@ -150,6 +150,9 @@ type containment struct {
 
 	// root allows values starting with a root-valued variable, which serve-path contains
 	root bool
+
+	// node is the statement the value belongs to, which decides whether the uri starts with /
+	node *Node
 }
 
 // Contained returns whether a path value stays inside one of the directories once its variables are filled in, and
@@ -157,7 +160,7 @@ type containment struct {
 // alias. Otherwise the literal directory before the first variable must be inside a directory, every variable must be
 // segment-valued or hold a whole uri, and no segment may be or become . or ..
 func (c *Context) contained(parts []analysis.Part, rule containment) (bool, string) {
-	a := c.Analysis()
+	a := c.AnalysisAt(rule.node)
 	if dots := a.DotSegments(parts); len(dots) > 0 {
 		return false, "it has the dot segment " + dots[0]
 	}
@@ -194,6 +197,39 @@ func (c *Context) contained(parts []analysis.Part, rule containment) (bool, stri
 		return false, "it is not in an allowed directory"
 	}
 	return true, ""
+}
+
+// AnalysisAt returns the analysis for values of a statement: one where uri variables start with / when the statement
+// sits in a prefix or exact location whose name starts with /, and the plain analysis elsewhere
+func (c *Context) AnalysisAt(n *Node) *analysis.Analysis {
+	if n != nil && slashLocation(n) {
+		return c.Analysis().WithSlashURI()
+	}
+	return c.Analysis()
+}
+
+// slashLocation returns whether a statement sits, at any depth, in a prefix or exact location whose name starts
+// with /. Only uris starting with / reach it, since nginx searches the locations nested in a prefix location only
+// when the prefix matched. Elsewhere, such as at the server level or in a regex or named location, an internal
+// redirect can bring a uri that does not start with /.
+func slashLocation(n *Node) bool {
+	for location := n.Enclosing("location"); location != nil; location = location.Enclosing("location") {
+		if slashName(location.Args()) {
+			return true
+		}
+	}
+	return false
+}
+
+// slashName returns whether location arguments name a prefix or exact location starting with /
+func slashName(args []string) bool {
+	switch {
+	case len(args) == 1:
+		return strings.HasPrefix(args[0], "/")
+	case len(args) == 2 && (args[0] == "=" || args[0] == "^~"):
+		return strings.HasPrefix(args[1], "/")
+	}
+	return false
 }
 
 // lexical returns a checker that compares paths as text, for paths opened in another filesystem

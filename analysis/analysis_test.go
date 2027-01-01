@@ -244,8 +244,12 @@ func TestDotSegments(t *testing.T) {
 		{"/srv/app/x$1", []string{}},
 		{"/srv/app/$1$1", []string{}},
 		{"/srv/app$uri", []string{}},
-		{"/srv/app$uri..", []string{"$uri.."}},
+		{"/srv/app$uri..", []string{"app$uri.."}},
 		{"/srv/app$uri.html", []string{}},
+		{"/srv/app/$uri", []string{}},
+		{"/srv/app/.$uri", []string{".$uri"}},
+		{"/srv/app/x.$uri", []string{}},
+		{"/srv/app/$uri.", []string{"$uri."}},
 		{"$document_root/..", []string{".."}},
 		{"$document_root..", []string{"$document_root.."}},
 		{"/srv/app/..$host", []string{"..$host"}},
@@ -258,6 +262,13 @@ func TestDotSegments(t *testing.T) {
 			t.Errorf("DotSegments(%q) = %q, want %q", c.value, got, c.want)
 		}
 	}
+
+	slash := a.WithSlashURI()
+	for value, want := range map[string][]string{"/srv/app/.$uri": {"."}, "/srv/app$uri": {}, "/srv/app/$uri.": {"$uri."}} {
+		if got := slash.DotSegments(Parse(value)); !reflect.DeepEqual(got, want) {
+			t.Errorf("WithSlashURI().DotSegments(%q) = %q, want %q", value, got, want)
+		}
+	}
 }
 
 func TestAnchor(t *testing.T) {
@@ -267,7 +278,8 @@ func TestAnchor(t *testing.T) {
 		want  Anchor
 	}{
 		{"/srv/app/x", Anchor{Dir: "/srv/app/x", Whole: true}},
-		{"/srv/app$uri", Anchor{Dir: "/srv/app"}},
+		{"/srv/app$uri", Anchor{Dir: "/srv/"}},
+		{"/srv/app/$uri", Anchor{Dir: "/srv/app/"}},
 		{"/var/log/nginx/$host.log", Anchor{Dir: "/var/log/nginx/"}},
 		{"/var/log/nginx$host/x", Anchor{Dir: "/var/log/"}},
 		{"$document_root$fastcgi_script_name", Anchor{Root: true}},
@@ -281,6 +293,9 @@ func TestAnchor(t *testing.T) {
 		if got := a.Anchor(Parse(value)); got.Problem == "" {
 			t.Errorf("Anchor(%q) = %+v, want a problem", value, got)
 		}
+	}
+	if got := a.WithSlashURI().Anchor(Parse("/srv/app$uri")); got != (Anchor{Dir: "/srv/app"}) {
+		t.Errorf("WithSlashURI().Anchor(/srv/app$uri) = %+v, want /srv/app", got)
 	}
 }
 
@@ -298,11 +313,11 @@ func TestStructureProblems(t *testing.T) {
 	}
 }
 
-func TestStartsAbsolute(t *testing.T) {
+func TestKeepsURIStart(t *testing.T) {
 	a := New("")
 	for value, want := range map[string]bool{"/a": true, "$uri": true, "$1": false, "a": false, "$document_root/x": false, "": false} {
-		if got := a.StartsAbsolute(Parse(value)); got != want {
-			t.Errorf("StartsAbsolute(%q) = %v, want %v", value, got, want)
+		if got := a.KeepsURIStart(Parse(value)); got != want {
+			t.Errorf("KeepsURIStart(%q) = %v, want %v", value, got, want)
 		}
 	}
 }
