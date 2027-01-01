@@ -233,3 +233,46 @@ func TestCheckCostBudget(t *testing.T) {
 		t.Errorf("Check failed a check under the budget: %v", err)
 	}
 }
+
+func TestBlockPathOnlyWhenUsed(t *testing.T) {
+	built := 0
+	t.Cleanup(custom.CountBlockPaths(&built))
+	config := "location / {\n  location /a {\n    server_tokens on;\n  }\n}\n"
+
+	if _, err := checkConfig(t, config, []policy.CustomRule{rule(policy.ActionWarn, `name == "x"`)}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if built != 0 {
+		t.Errorf("a rule that does not read block_path built it %d times", built)
+	}
+
+	if _, err := checkConfig(t, config, []policy.CustomRule{rule(policy.ActionWarn, `"location" in block_path`)}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if built == 0 {
+		t.Error("a rule that reads block_path never built it")
+	}
+}
+
+func TestBlockPathIsCharged(t *testing.T) {
+	saved := custom.CheckCostBudget
+	custom.CheckCostBudget = 1000
+	t.Cleanup(func() { custom.CheckCostBudget = saved })
+
+	config := strings.Repeat("location / {\n", 100) + strings.Repeat("}\n", 100)
+	_, err := checkConfig(t, config, []policy.CustomRule{rule(policy.ActionWarn, `size(block_path) == 0`)}, "")
+	if err == nil || !strings.Contains(err.Error(), "cost budget") {
+		t.Fatalf("Check error = %v, want the cost budget from building deep block paths", err)
+	}
+}
+
+func TestFreeExpressionsAreCharged(t *testing.T) {
+	saved := custom.CheckCostBudget
+	custom.CheckCostBudget = 100
+	t.Cleanup(func() { custom.CheckCostBudget = saved })
+
+	_, err := checkConfig(t, strings.Repeat("a;\n", 200), []policy.CustomRule{rule(policy.ActionWarn, `false`)}, "")
+	if err == nil || !strings.Contains(err.Error(), "cost budget") {
+		t.Fatalf("Check error = %v, want the cost budget from an expression that costs nothing", err)
+	}
+}
