@@ -115,6 +115,9 @@ type KindEntry struct {
 
 	// Source names the C source that reads the directive, as file:function
 	Source string `yaml:"source"`
+
+	// OutsideTables marks a directive from a module the tables are not generated from, which rules still check
+	OutsideTables bool `yaml:"outside_tables,omitempty"`
 }
 
 //go:embed argkinds.yaml

@@ -76,10 +76,19 @@ func (a Arg) PathPart() []analysis.Part {
 	return a.Parts
 }
 
-// Checked returns whether a node's directive is checked as a directive: entries of value blocks are not
+// Checked returns whether a node's directive is checked as a directive: entries of value blocks are not, nor entries
+// of the blocks in entryBlocks
 func Checked(n *Node) bool {
+	if n.Parent != nil && entryBlocks[n.Parent.Name()] {
+		return false
+	}
 	return !n.InValueBlock && !n.CaptureContextOnly
 }
+
+// entryBlocks are blocks from modules outside the parser's value blocks whose entries define variables rather than
+// being directives: geoip2's entries name a variable, then lookup options (ngx_http_geoip2_module.c:
+// ngx_http_geoip2_parse_config)
+var entryBlocks = map[string]bool{"geoip2": true}
 
 // Analysis returns what the variables of the config can hold, worked out from every statement, capture context
 // included. It is computed once per check, and only kept once every file has been read, so an include filter that

@@ -138,7 +138,7 @@ To regenerate both:
 go generate ./directives
 ```
 
-Each argument's kind is kept by hand in `directives/argkinds.yaml`, with the C function that reads it. Directives read only by nginx's generic setters, such as `ngx_conf_set_flag_slot`, get their kinds from the table. A test fails when a directive in the tables has no kind.
+Each argument's kind is kept by hand in `directives/argkinds.yaml`, with the C function that reads it. Directives read only by nginx's generic setters, such as `ngx_conf_set_flag_slot`, get their kinds from the table. A test fails when a directive in the tables has no kind. A few directives from modules the tables are not generated from, such as `geoip2`, have entries marked `outside_tables`, so the rules still check the files they read.
 
 ## What it does not cover
 

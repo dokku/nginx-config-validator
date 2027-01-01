@@ -252,14 +252,16 @@ func pickNamedOr(args []string, entry *KindEntry) []Kind {
 }
 
 // pickEchoFlags handles echo_subrequest and echo_subrequest_async: a method and a uri, then -q QUERY, -b BODY and
-// -f FILE options (echo/src/ngx_http_echo_subrequest.c: ngx_http_echo_parse_subrequest_spec)
+// -f FILE options (echo/src/ngx_http_echo_subrequest.c: ngx_http_echo_parse_subrequest_spec). echo reads the options
+// after it expands variables, so an option written as a variable can turn out to be -f, and the argument after it is
+// checked as a file.
 func pickEchoFlags(args []string, entry *KindEntry) []Kind {
 	kinds := repeat(KindLiteral, len(args))
 	if len(args) > 1 {
 		kinds[1] = KindURISplit
 	}
 	for i := 2; i < len(args); i++ {
-		if args[i] == "-f" && i+1 < len(args) {
+		if (args[i] == "-f" || strings.Contains(args[i], "$")) && i+1 < len(args) {
 			kinds[i+1] = KindFilePath
 			i++
 		} else if (args[i] == "-q" || args[i] == "-b") && i+1 < len(args) {
