@@ -17,6 +17,9 @@ go install github.com/dokku/nginx-config-validator/cmd/nginx-config-validator@la
 ```shell
 nginx-config-validator check --policy policy.yml [--context BLOCK] [--conf-root DIR] [--capture-context FILE]... [--format text|json|sarif|github] FILE
 nginx-config-validator rules [--format text|json]
+nginx-config-validator explain RULE_ID
+nginx-config-validator parse [--conf-root DIR] FILE
+nginx-config-validator dump [--conf-root DIR] FILE
 ```
 
 `check` reads the file and every file it includes, then checks them against the policy.
@@ -25,6 +28,10 @@ nginx-config-validator rules [--format text|json]
 - `--conf-root` is the directory relative paths resolve against, as nginx's prefix conf directory. It defaults to the file's directory.
 - `--capture-context` names other files whose regexes set captures for this one. They are read but not checked. In a fragment, captures are only usable in paths when the policy sets `allow.fragment_captures`.
 - `--quiet` hides everything but findings and errors.
+
+`explain` prints a rule's summary, risk, default action, options, a refused and an allowed example, and the rule's action and option keys in the policy. Some rules also read other policy keys, such as `allow.scripting` or `paths.serve`; the rule's docs page names them.
+
+`parse` prints the file's statements as JSON, with each statement's name, arguments, file and line, the statements of its block, and for an `include` the files it read and their statements. `dump` prints the file as config text with includes expanded in place, like `nginx -T` without running nginx: each `include` that read files is kept as a comment, an `include` that matched no files is printed as it is, and each part read from a file starts with a `# file:line` comment, with the path quoted when it holds a control character. Statements are printed byte for byte, like `cat` and `nginx -T`, so control characters in the config reach the terminal. Neither prints the body of a Lua block, which the parser skips. Both take no policy, so they follow every include the caller can read, within the same file, byte and depth limits as `check`. They are tools for the person who owns the config, not for checking configs from someone else.
 
 Exit codes:
 

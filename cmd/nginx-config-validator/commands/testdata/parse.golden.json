@@ -1,0 +1,97 @@
+{
+  "entry": "TESTDATA/tree/nginx.conf",
+  "files": [
+    "TESTDATA/tree/nginx.conf",
+    "TESTDATA/tree/conf.d/app.conf",
+    "TESTDATA/tree/conf.d/empty.conf"
+  ],
+  "statements": [
+    {
+      "name": "events",
+      "args": [],
+      "file": "TESTDATA/tree/nginx.conf",
+      "line": 1,
+      "block": []
+    },
+    {
+      "name": "http",
+      "args": [],
+      "file": "TESTDATA/tree/nginx.conf",
+      "line": 2,
+      "block": [
+        {
+          "name": "include",
+          "args": [
+            "conf.d/*.conf"
+          ],
+          "file": "TESTDATA/tree/nginx.conf",
+          "line": 3,
+          "included_files": [
+            "TESTDATA/tree/conf.d/app.conf",
+            "TESTDATA/tree/conf.d/empty.conf"
+          ],
+          "included": [
+            {
+              "name": "server",
+              "args": [],
+              "file": "TESTDATA/tree/conf.d/app.conf",
+              "line": 1,
+              "block": [
+                {
+                  "name": "listen",
+                  "args": [
+                    "80"
+                  ],
+                  "file": "TESTDATA/tree/conf.d/app.conf",
+                  "line": 2
+                },
+                {
+                  "name": "server_name",
+                  "args": [
+                    "app.example.com"
+                  ],
+                  "file": "TESTDATA/tree/conf.d/app.conf",
+                  "line": 3
+                },
+                {
+                  "name": "location",
+                  "args": [
+                    "/"
+                  ],
+                  "file": "TESTDATA/tree/conf.d/app.conf",
+                  "line": 4,
+                  "block": [
+                    {
+                      "name": "root",
+                      "args": [
+                        "/srv/app"
+                      ],
+                      "file": "TESTDATA/tree/conf.d/app.conf",
+                      "line": 5
+                    },
+                    {
+                      "name": "content_by_lua_block",
+                      "args": [],
+                      "file": "TESTDATA/tree/conf.d/app.conf",
+                      "line": 6,
+                      "block": [],
+                      "lua_block": true
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "server_tokens",
+          "args": [
+            "off"
+          ],
+          "file": "TESTDATA/tree/nginx.conf",
+          "line": 4
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+autoindex-not-allowed
+
+autoindex is refused outright
+
+Risk: medium
+Default action: off
+CWE: CWE-548
+Docs: https://github.com/dokku/nginx-config-validator/blob/main/docs/rules/autoindex-not-allowed.md
+
+Examples:
+  Refused:
+    autoindex on;
+  Allowed:
+    location / { index index.html; }
+
+Policy:
+  rules.autoindex-not-allowed.action: refuse, warn or off

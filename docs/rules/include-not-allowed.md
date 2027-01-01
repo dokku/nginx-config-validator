@@ -13,3 +13,9 @@ Refused:
 ```nginx
 include /etc/nginx/mime.types;
 ```
+
+Allowed:
+
+```nginx
+types { text/html html; }
+```

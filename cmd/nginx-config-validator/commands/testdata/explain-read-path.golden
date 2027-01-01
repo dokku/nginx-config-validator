@@ -1,0 +1,23 @@
+read-path
+
+Files nginx reads at startup or per request, such as certificates and password files
+
+Risk: high
+Default action: refuse
+CWE: CWE-22
+Docs: https://github.com/dokku/nginx-config-validator/blob/main/docs/rules/read-path.md
+
+Options:
+  mode (caller-readable, deny, paths; default caller-readable): caller-readable needs the caller to be able to open the file; deny refuses every read directive; paths contains values in paths.read
+
+Examples:
+  Refused:
+    ssl_certificate_key engine:pkcs11:id;
+    auth_basic_user_file /etc/$http_x;
+  Allowed:
+    ssl_certificate /etc/ssl/app.crt;
+    ssl_certificate data:...;
+
+Policy:
+  rules.read-path.action: refuse, warn or off
+  rules.read-path.mode

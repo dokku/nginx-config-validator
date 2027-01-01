@@ -1,0 +1,18 @@
+# TESTDATA/tree/nginx.conf:1
+events {}
+http {
+    # include conf.d/*.conf;
+    # TESTDATA/tree/conf.d/app.conf:1
+    server {
+        listen 80;
+        server_name "app.example.com";
+        location / {
+            root /srv/app;
+            content_by_lua_block {
+                # Lua code is not shown
+            }
+        }
+    }
+    # TESTDATA/tree/nginx.conf:4
+    server_tokens off;
+}

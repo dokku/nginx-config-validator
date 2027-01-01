@@ -16,3 +16,9 @@ Refused:
 load_module /tmp/x.so;
 init_by_lua_block { os.execute("id") }
 ```
+
+Allowed:
+
+```nginx
+worker_processes auto;
+```

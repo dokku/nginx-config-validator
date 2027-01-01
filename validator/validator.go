@@ -124,21 +124,9 @@ func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.
 		return true
 	}
 
-	l := &loader{ctx: ctx, fsys: in.FS, confRoot: in.ConfRoot, limits: limits, follow: follow}
-	nodes, err := l.load(in.Entry, nil, false, 0, map[string]bool{})
-	if err != nil {
+	if err := loadConfig(ctx, in, limits, follow, config); err != nil {
 		return nil, err
 	}
-	config.Nodes = nodes
-	for _, file := range in.CaptureContext {
-		nodes, err := l.load(file, nil, true, 0, map[string]bool{})
-		if err != nil {
-			return nil, err
-		}
-		config.CaptureContext = append(config.CaptureContext, nodes...)
-	}
-	config.Files = l.files
-	config.Loaded = true
 
 	for _, rule := range active {
 		if err := ctx.Err(); err != nil {
@@ -162,6 +150,43 @@ func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.
 		}
 	}
 	return report, nil
+}
+
+// Load reads a config and every file it includes, within the limits, without checking it against a policy. Every
+// include is followed. It is for tools run by the person who owns the config, such as the CLI's parse and dump, not
+// for configs from untrusted authors, whose includes the policy's include rules decide.
+func Load(ctx context.Context, in Input, limits Limits) (*rules.Config, error) {
+	if err := validateInput(in); err != nil {
+		return nil, err
+	}
+	config := &rules.Config{Entry: in.Entry, Root: rootBlocks(in.Context), ConfRoot: in.ConfRoot}
+	follow := func(n *rules.Node, file string) bool {
+		return true
+	}
+	if err := loadConfig(ctx, in, limits, follow, config); err != nil {
+		return nil, err
+	}
+	return config, nil
+}
+
+// loadConfig reads the entry file and the capture context files into config, following the includes follow allows
+func loadConfig(ctx context.Context, in Input, limits Limits, follow func(n *rules.Node, file string) bool, config *rules.Config) error {
+	l := &loader{ctx: ctx, fsys: in.FS, confRoot: in.ConfRoot, limits: limits, follow: follow}
+	nodes, err := l.load(in.Entry, nil, false, 0, map[string]bool{})
+	if err != nil {
+		return err
+	}
+	config.Nodes = nodes
+	for _, file := range in.CaptureContext {
+		nodes, err := l.load(file, nil, true, 0, map[string]bool{})
+		if err != nil {
+			return err
+		}
+		config.CaptureContext = append(config.CaptureContext, nodes...)
+	}
+	config.Files = l.files
+	config.Loaded = true
+	return nil
 }
 
 // subscriptions returns a set of the directive names a rule subscribes to, or nil for every statement

@@ -13,3 +13,9 @@ Refused:
 ```nginx
 autoindex on;
 ```
+
+Allowed:
+
+```nginx
+location / { index index.html; }
+```
