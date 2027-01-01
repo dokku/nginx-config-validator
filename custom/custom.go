@@ -17,6 +17,13 @@ import (
 // stops the check with an error.
 const CostLimit uint64 = 100000
 
+// CheckCostBudget is the most all custom rules together may cost in one check, in cel-go's cost units. Going over it
+// stops the check with an error. It is a variable so tests can lower it.
+var CheckCostBudget uint64 = 10000000
+
+// costKey is where a check's running custom rule cost is kept in rules.Context.Data
+const costKey = "custom-rules-cost"
+
 // DocsURL is the docs page every custom rule's findings link to
 const DocsURL = "https://github.com/dokku/nginx-config-validator/blob/main/docs/custom-rules.md"
 
@@ -77,7 +84,7 @@ func compile(expr string) (cel.Program, error) {
 	if !ast.OutputType().IsExactType(cel.BoolType) {
 		return nil, fmt.Errorf("the expression must return a bool, not %s", ast.OutputType())
 	}
-	program, err := env.Program(ast, cel.CostLimit(CostLimit))
+	program, err := env.Program(ast, cel.CostLimit(CostLimit), cel.EvalOptions(cel.OptOptimize))
 	if err != nil {
 		return nil, fmt.Errorf("the expression does not compile: %w", err)
 	}
@@ -113,7 +120,7 @@ func (r *Rule) Statement(c *rules.Context, n *rules.Node) {
 	if args == nil {
 		args = []string{}
 	}
-	out, _, err := r.program.Eval(map[string]any{
+	out, details, err := r.program.Eval(map[string]any{
 		"name":       n.Name(),
 		"args":       args,
 		"file":       n.File,
@@ -121,12 +128,21 @@ func (r *Rule) Statement(c *rules.Context, n *rules.Node) {
 		"block_path": n.BlockPath(c.Config.Root),
 	})
 	statement := strings.TrimSpace(n.Name() + " " + strings.Join(args, " "))
+	if details != nil && details.ActualCost() != nil {
+		total, _ := c.Data[costKey].(uint64)
+		total += *details.ActualCost()
+		c.Data[costKey] = total
+		if total > CheckCostBudget {
+			c.Fail(fmt.Errorf("custom rules went over their cost budget of %d for one check at %s:%d", CheckCostBudget, n.File, n.Line))
+			return
+		}
+	}
 	if err != nil {
 		if overCostLimit(err) {
 			c.Fail(fmt.Errorf("custom rule %s went over its cost limit of %d at %s:%d", r.config.ID, CostLimit, n.File, n.Line))
 			return
 		}
-		c.Report(n, "%s: the expression failed on %q: %v (custom rule %s in custom_rules)", r.config.Message, statement, err, r.config.ID)
+		c.Report(n, "%s: the expression failed on %q: %q (custom rule %s in custom_rules)", r.config.Message, statement, err.Error(), r.config.ID)
 		return
 	}
 

@@ -96,7 +96,7 @@ func TestCustomRuleFindings(t *testing.T) {
 			action:  policy.ActionWarn,
 			line:    1,
 			allowed: true,
-			message: `test message: the expression failed on "server_tokens": index out of bounds: 0 (custom rule custom-test in custom_rules)`,
+			message: `test message: the expression failed on "server_tokens": "index out of bounds: 0" (custom rule custom-test in custom_rules)`,
 		},
 		{
 			name:    "max_risk forces refuse",
@@ -209,5 +209,27 @@ func TestLoadPolicyCompilesCustomRules(t *testing.T) {
 	_, err := validator.LoadPolicy(strings.NewReader(invalid))
 	if err == nil || !strings.Contains(err.Error(), "does not compile") {
 		t.Fatalf("LoadPolicy error = %v, want a compile error", err)
+	}
+}
+
+func TestConstantRegexCompilesAtLoad(t *testing.T) {
+	if _, err := custom.Compile([]policy.CustomRule{rule(policy.ActionWarn, `name.matches("(")`)}); err == nil {
+		t.Fatal("Compile accepted a constant regex that does not compile")
+	}
+}
+
+func TestCheckCostBudget(t *testing.T) {
+	saved := custom.CheckCostBudget
+	custom.CheckCostBudget = 100
+	t.Cleanup(func() { custom.CheckCostBudget = saved })
+
+	config := strings.Repeat("server_tokens on;\n", 200)
+	_, err := checkConfig(t, config, []policy.CustomRule{rule(policy.ActionWarn, `args[0] == "on"`, "server_tokens")}, "")
+	if err == nil || !strings.Contains(err.Error(), "cost budget") {
+		t.Fatalf("Check error = %v, want the cost budget", err)
+	}
+
+	if _, err := checkConfig(t, "server_tokens on;\n", []policy.CustomRule{rule(policy.ActionWarn, `args[0] == "on"`, "server_tokens")}, ""); err != nil {
+		t.Errorf("Check failed a check under the budget: %v", err)
 	}
 }

@@ -23,6 +23,10 @@ type Limits struct {
 	MaxIncludeDepth int
 }
 
+// contextCheckInterval is how many statements a rule sees between checks of the context, so a cancelled or timed out
+// check stops during a rule rather than after it
+const contextCheckInterval = 256
+
 // DefaultLimits are the limits Check uses
 var DefaultLimits = Limits{MaxFiles: 1000, MaxBytes: 16 << 20, MaxIncludeDepth: 10}
 
@@ -155,13 +159,29 @@ func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.
 		}
 		c.Use(rule, actions[rule.Meta().ID])
 		subscribed := subscriptions(rule.Meta())
+		seen := 0
 		config.Walk(func(n *rules.Node) {
+			if c.Err() != nil {
+				return
+			}
+			seen++
+			if seen%contextCheckInterval == 0 {
+				if err := ctx.Err(); err != nil {
+					c.Fail(err)
+					return
+				}
+			}
 			if subscribed == nil || subscribed[n.Name()] {
 				rule.Statement(c, n)
 			}
 		})
-		rule.Finish(c)
+		if c.Err() == nil {
+			rule.Finish(c)
+		}
 		if err := c.Err(); err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 	}

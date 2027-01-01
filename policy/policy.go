@@ -341,6 +341,9 @@ func (p *Policy) Validate() error {
 		if rule.Expr == "" {
 			add("custom_rules[%d].expr is required", i)
 		}
+		if rule.Message == "" {
+			add("custom_rules[%d].message is required", i)
+		}
 	}
 
 	if len(errs) > 0 {

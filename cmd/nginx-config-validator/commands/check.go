@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/dokku/nginx-config-validator/custom"
+	"github.com/dokku/nginx-config-validator/policy"
 	"github.com/dokku/nginx-config-validator/report"
 	"github.com/dokku/nginx-config-validator/rules"
 	"github.com/dokku/nginx-config-validator/validator"
@@ -168,7 +170,7 @@ func (c *CheckCommand) run(ctx context.Context, arguments map[string]command.Arg
 	}
 
 	var out strings.Builder
-	if err := report.Write(&out, c.format, result, report.Options{Catalog: rules.Catalog(), Version: c.Version(), Quiet: c.IsQuiet()}); err != nil {
+	if err := report.Write(&out, c.format, result, report.Options{Catalog: reportCatalog(p), Version: c.Version(), Quiet: c.IsQuiet()}); err != nil {
 		return couldNotCheck("unable to write the report", err)
 	}
 	if text := strings.TrimRight(out.String(), "\n"); text != "" {
@@ -179,6 +181,17 @@ func (c *CheckCommand) run(ctx context.Context, arguments map[string]command.Arg
 		return &command.ExitStatus{Code: ExitRefused}
 	}
 	return nil
+}
+
+// reportCatalog returns the rules a report describes: the built-in rules and the policy's custom rules. The policy's
+// custom rules compiled when it loaded, so an error here cannot happen and leaves them out.
+func reportCatalog(p *policy.Policy) []rules.Rule {
+	catalog := rules.Catalog()
+	customRules, err := custom.Compile(p.CustomRules)
+	if err != nil {
+		return catalog
+	}
+	return append(catalog, customRules...)
 }
 
 // couldNotCheck returns an error that exits with ExitCouldNotCheck
