@@ -130,6 +130,9 @@ type fixture struct {
 // run checks every fixture against a policy
 func (e dokkuEnv) run(t *testing.T, p *policy.Policy, contextName string, fixtures []fixture) {
 	t.Helper()
+	if name := duplicateName(fixtures); name != "" {
+		t.Fatalf("fixture name %q is used more than once", name)
+	}
 	for _, f := range fixtures {
 		t.Run(f.name, func(t *testing.T) {
 			report, err := e.check(t, p, contextName, f.config)
@@ -142,6 +145,18 @@ func (e dokkuEnv) run(t *testing.T, p *policy.Policy, contextName string, fixtur
 			}
 		})
 	}
+}
+
+// duplicateName returns a fixture name used more than once, or an empty string
+func duplicateName(fixtures []fixture) string {
+	seen := map[string]bool{}
+	for _, f := range fixtures {
+		if seen[f.name] {
+			return f.name
+		}
+		seen[f.name] = true
+	}
+	return ""
 }
 
 // describe formats a report's findings
@@ -441,6 +456,8 @@ func TestDokkuOpenRestyInclude(t *testing.T) {
 		{name: "autoindex", config: "autoindex on;", rule: "autoindex-not-allowed"},
 		{name: "include", config: "include /etc/nginx/mime.types;", rule: "include-not-allowed"},
 		{name: "store path", config: "proxy_store /tmp/$uri;", rule: "serve-path"},
+		{name: "store on", config: "proxy_store on;", rule: "serve-path"},
+		{name: "fastcgi store on in a location", config: "location / { fastcgi_store on; }", rule: "serve-path"},
 		{name: "certificate", config: "ssl_certificate_key /etc/resty-auto-ssl/storage/key.pem;", rule: "read-path"},
 		{name: "cache path", config: "proxy_cache_path /etc/resty-auto-ssl keys_zone=x:1m;", rule: "cache-path"},
 		{name: "log outside log dir", config: "access_log /etc/resty-auto-ssl/x.log;", rule: "log-path"},
@@ -596,7 +613,7 @@ func TestURIWithoutLeadingSlash(t *testing.T) {
 		{name: "root in a prefix location", config: "server { location /static/ { root {mount}; } }", allow: true},
 		{name: "root in an exact location", config: "server { location = /app.css { root {mount}; } }", allow: true},
 		{name: "root in a regex location inside a prefix location", config: `server { location /static/ { location ~ \.css$ { root {mount}; } } }`, allow: true},
-		{name: "alias in a regex location without try_files", config: `server { location ~ ^/s/app\.css$ { alias {mount}/app.css; } }`, allow: true},
+		{name: "alias to a file in a regex location", config: `server { location ~ ^/s/app\.css$ { alias {mount}/app.css; } }`, allow: true},
 		{name: "alias with a trailing slash in a regex location with try_files", config: "server { location ~ ^/s/ { alias {mount}/; try_files $uri =404; } }", allow: true},
 		{name: "alias with a trailing slash in an exact location", config: "server { location = /t { alias {mount}/; try_files $uri-other/secret =404; } }", allow: true},
 		{name: "alias to a file in an exact location", config: "server { location = /app.css { alias {mount}/app.css; } }", allow: true},
