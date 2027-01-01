@@ -11,16 +11,31 @@ import (
 )
 
 func init() {
-	register(VersionRules(data.Bundled())...)
+	register(VersionRules(nil)...)
 }
 
-// VersionRules returns the version-aware rules reading the given data tables
+// VersionRules returns the version-aware rules reading the given data tables; nil reads the check's tables, which
+// are the bundled ones unless a caller set others with SetTables
 func VersionRules(tables *data.Tables) []Rule {
 	return []Rule{
 		deprecatedDirective{tables: tables},
 		moduleUnavailable{tables: tables},
 		nginxVersionCVE{tables: tables},
 	}
+}
+
+// SetTables makes the check use other data tables than the bundled ones, for the version-aware rules and for the
+// nginx.min a distro sets
+func (c *Context) SetTables(tables *data.Tables) {
+	c.Data["tables"] = tables
+}
+
+// Tables returns the data tables of the check: the ones set with SetTables, or the bundled ones
+func (c *Context) Tables() *data.Tables {
+	if tables, ok := c.Data["tables"].(*data.Tables); ok && tables != nil {
+		return tables
+	}
+	return data.Bundled()
 }
 
 // NginxRange returns the oldest and newest nginx releases a policy covers. nginx.distro sets both from the distro
@@ -40,6 +55,50 @@ func NginxRange(p *policy.Policy, tables *data.Tables) (string, string) {
 		maximum = directives.LatestVersion()
 	}
 	return minimum, maximum
+}
+
+// versionState is what the version-aware rules work out once per check
+type versionState struct {
+	tables  *data.Tables
+	enabled bool
+	minimum string
+	maximum string
+	note    string
+
+	// removed caches removedIn per directive name, "" for a directive that was not removed
+	removed map[string]string
+}
+
+// versionsFor returns the check's version state for a rule's tables, computing it on first use
+func versionsFor(c *Context, tables *data.Tables) *versionState {
+	if tables == nil {
+		tables = c.Tables()
+	}
+	key := fmt.Sprintf("versions:%p", tables)
+	if s, ok := c.Data[key].(*versionState); ok {
+		return s
+	}
+	minimum, maximum := NginxRange(c.Policy, tables)
+	s := &versionState{
+		tables:  tables,
+		enabled: nginxSet(c.Policy),
+		minimum: minimum,
+		maximum: maximum,
+		note:    versionNote(c.Policy, maximum),
+		removed: map[string]string{},
+	}
+	c.Data[key] = s
+	return s
+}
+
+// removedIn returns the release a directive was removed in at or below nginx.max, cached per name
+func (s *versionState) removedIn(name string) (string, bool) {
+	removed, ok := s.removed[name]
+	if !ok {
+		removed, _ = removedIn(name, s.maximum)
+		s.removed[name] = removed
+	}
+	return removed, removed != ""
 }
 
 // compare returns -1, 0 or 1 as release a is older than, the same as, or newer than b; a release that does not
@@ -89,19 +148,21 @@ func (r deprecatedDirective) Meta() Meta {
 
 // Statement checks one statement against the deprecations and the directive tables
 func (r deprecatedDirective) Statement(c *Context, n *Node) {
-	if !Checked(n) || !nginxSet(c.Policy) {
+	if !Checked(n) {
 		return
 	}
-	_, maximum := NginxRange(c.Policy, r.tables)
-	note := versionNote(c.Policy, maximum)
-
-	if removed, ok := removedIn(n.Name(), maximum); ok {
-		c.Report(n, "the %s directive was removed in nginx %s, and %s", n.Name(), removed, note)
+	s := versionsFor(c, r.tables)
+	if !s.enabled {
 		return
 	}
 
-	for _, d := range r.tables.Deprecations {
-		if d.Directive != n.Name() || compare(d.DeprecatedSince, maximum) > 0 {
+	if removed, ok := s.removedIn(n.Name()); ok {
+		c.Report(n, "the %s directive was removed in nginx %s, and %s", n.Name(), removed, s.note)
+		return
+	}
+
+	for _, d := range s.tables.Deprecations {
+		if d.Directive != n.Name() || compare(d.DeprecatedSince, s.maximum) > 0 {
 			continue
 		}
 		subject := fmt.Sprintf("the %s directive", n.Name())
@@ -110,17 +171,17 @@ func (r deprecatedDirective) Statement(c *Context, n *Node) {
 			if !ok {
 				continue
 			}
-			subject = fmt.Sprintf("the %s parameter of the %s directive (%s)", d.Parameter, n.Name(), value)
+			subject = fmt.Sprintf("the %s parameter of the %s directive (%q)", d.Parameter, n.Name(), value)
 		}
 		instead := ""
 		if d.Replacement != "" {
 			instead = "; use " + d.Replacement + " instead"
 		}
-		if d.RemovedSince != "" && compare(d.RemovedSince, maximum) <= 0 {
-			c.Report(n, "%s was removed in nginx %s, and %s%s", subject, d.RemovedSince, note, instead)
+		if d.RemovedSince != "" && compare(d.RemovedSince, s.maximum) <= 0 {
+			c.Report(n, "%s was removed in nginx %s, and %s%s", subject, d.RemovedSince, s.note, instead)
 			continue
 		}
-		c.Report(n, "%s is deprecated since nginx %s, and %s%s", subject, d.DeprecatedSince, note, instead)
+		c.Report(n, "%s is deprecated since nginx %s, and %s%s", subject, d.DeprecatedSince, s.note, instead)
 	}
 }
 
@@ -191,7 +252,7 @@ func (r moduleUnavailable) Statement(c *Context, n *Node) {
 	if c.Policy.Nginx.Distro == "" || !Checked(n) {
 		return
 	}
-	distro, ok := r.tables.Distro(c.Policy.Nginx.Distro)
+	distro, ok := versionsFor(c, r.tables).tables.Distro(c.Policy.Nginx.Distro)
 	if !ok {
 		return
 	}
@@ -280,12 +341,12 @@ func (r nginxVersionCVE) Statement(c *Context, n *Node) {}
 // Finish reports each advisory once, against the entry file. It is skipped for nginx.distro, since distro packages
 // carry fixes without changing the version.
 func (r nginxVersionCVE) Finish(c *Context) {
-	if c.Policy.Nginx.Distro != "" || !nginxSet(c.Policy) {
+	s := versionsFor(c, r.tables)
+	if c.Policy.Nginx.Distro != "" || !s.enabled {
 		return
 	}
-	minimum, maximum := NginxRange(c.Policy, r.tables)
-	releases := releasesBetween(minimum, maximum)
-	for _, cve := range r.tables.CVEs {
+	releases := releasesBetween(s.minimum, s.maximum)
+	for _, cve := range s.tables.CVEs {
 		affected := ""
 		for _, release := range releases {
 			if Affected(cve, release) {
@@ -300,12 +361,34 @@ func (r nginxVersionCVE) Finish(c *Context) {
 		if cve.Severity != "" {
 			severity = ", severity " + cve.Severity
 		}
-		fixed := "no fixed release is listed"
-		if len(cve.NotVulnerable) > 0 {
-			fixed = "fixed in " + strings.Join(cve.NotVulnerable, ", ")
-		}
-		c.Report(nil, "%s (%s%s) affects nginx %s, which is between nginx.min %s and nginx.max %s; %s, so raise nginx.min past it", cve.ID, cve.Title, severity, affected, minimum, maximum, fixed)
+		c.Report(nil, "%s (%s%s) affects nginx %s, which is between nginx.min %s and nginx.max %s; %s", cve.ID, cve.Title, severity, affected, s.minimum, s.maximum, cveAdvice(cve, affected, s.minimum))
 	}
+}
+
+// cveAdvice says which policy change removes a CVE finding. When nginx.min is affected, it names the fixed release on
+// nginx.min's branch, or the newest fixed release when that branch has none. When nginx.min is not affected, the
+// finding comes from a later release, so it suggests lowering nginx.max below that release.
+func cveAdvice(cve data.CVE, affected string, minimum string) string {
+	if affected != minimum {
+		return fmt.Sprintf("nginx.min %s is not affected, so lower nginx.max below %s", minimum, affected)
+	}
+	branch, newest := "", ""
+	for _, entry := range cve.NotVulnerable {
+		fixed := strings.TrimSuffix(entry, "+")
+		if newest == "" || compare(fixed, newest) > 0 {
+			newest = fixed
+		}
+		if sameBranch(fixed, affected) && compare(fixed, affected) > 0 {
+			branch = fixed
+		}
+	}
+	switch {
+	case branch != "":
+		return fmt.Sprintf("the fix for its branch is in %s, so raise nginx.min to %s", branch, branch)
+	case newest != "":
+		return fmt.Sprintf("its branch has no fix, and it is fixed in %s, so raise nginx.min to %s", newest, newest)
+	}
+	return "nginx.org lists no fixed release"
 }
 
 // releasesBetween returns the releases to test between two releases: both ends and every release in the directive

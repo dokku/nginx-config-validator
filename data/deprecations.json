@@ -122,19 +122,16 @@
   {
     "directive": "http2_push",
     "deprecated_since": "1.25.1",
-    "replacement": "nothing; HTTP/2 server push support was removed and the directive is ignored",
     "source": "https://nginx.org/en/CHANGES"
   },
   {
     "directive": "http2_push_preload",
     "deprecated_since": "1.25.1",
-    "replacement": "nothing; HTTP/2 server push support was removed and the directive is ignored",
     "source": "https://nginx.org/en/CHANGES"
   },
   {
     "directive": "http2_max_concurrent_pushes",
     "deprecated_since": "1.25.1",
-    "replacement": "nothing; HTTP/2 server push support was removed and the directive is ignored",
     "source": "https://nginx.org/en/CHANGES"
   }
 ]

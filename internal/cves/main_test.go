@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -34,5 +35,50 @@ func TestParse(t *testing.T) {
 func TestParseRefusesAPageWithoutAdvisories(t *testing.T) {
 	if _, err := parse("<html><body>moved</body></html>"); err == nil {
 		t.Error("expected an error")
+	}
+}
+
+func TestParseRefusesWhatItDoesNotRecognise(t *testing.T) {
+	entry := func(lines ...string) string {
+		return "<li><p>" + strings.Join(lines, "<br>") + "</p></li>"
+	}
+	link := `<a href="https://www.cve.org/CVERecord?id=CVE-2026-1">CVE-2026-1</a>`
+	cases := map[string]string{
+		"open ended range":     entry("Bug", link, "Not vulnerable: 1.31.11+", "Vulnerable: 1.25.0-1.31.x"),
+		"fixed without a plus": entry("Bug", link, "Not vulnerable: 1.30.9 and later", "Vulnerable: 1.25.0-1.30.8"),
+		"renamed label":        entry("Bug", link, "Fixed in: 1.31.11+", "Vulnerable: 1.25.0-1.31.10"),
+		"two CVEs":             entry("Bug", link+` <a href="https://www.cve.org/CVERecord?id=CVE-2026-2">CVE-2026-2</a>`, "Vulnerable: 1.25.0-1.31.10"),
+		"unknown link":         entry("Bug", link, `<a href="https://example.com/">Details</a>`, "Vulnerable: 1.25.0-1.31.10"),
+		"control character":    entry("Bug&#27;[31m", link, "Vulnerable: 1.25.0-1.31.10"),
+		"script advisory":      entry("Bug", `<a href="javascript:alert(1)">Advisory</a>`, link, "Vulnerable: 1.25.0-1.31.10"),
+		"unknown severity":     entry("Bug", link, "Severity: critical", "Vulnerable: 1.25.0-1.31.10"),
+		"advisory with no CVE": entry("Bug", "Vulnerable: 1.25.0-1.31.10"),
+		"unparseable release":  entry("Bug", link, "Vulnerable: 1.25.0-1.99999999999999999999.0"),
+	}
+	for name, page := range cases {
+		if _, err := parse(page); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestParseCollapsesWhitespace(t *testing.T) {
+	cves, err := parse("<li><p>Buffer\n   overflow\tin x<br><a href=\"https://www.cve.org/CVERecord?id=CVE-2026-1\">CVE-2026-1</a><br>Vulnerable: 1.25.0</p></li>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cves[0].Title != "Buffer overflow in x" {
+		t.Errorf("title %q", cves[0].Title)
+	}
+}
+
+func TestRunRefusesFewerAdvisories(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "cves.json")
+	if err := run(strings.NewReader(page), out); err != nil {
+		t.Fatal(err)
+	}
+	one := "<li><p>Bug<br><a href=\"https://www.cve.org/CVERecord?id=CVE-2026-1\">CVE-2026-1</a><br>Vulnerable: 1.25.0</p></li>"
+	if err := run(strings.NewReader(one), out); err == nil {
+		t.Error("expected an error for a table with fewer advisories")
 	}
 }

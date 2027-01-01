@@ -5,6 +5,7 @@ import (
 
 	"github.com/dokku/nginx-config-validator/data"
 	"github.com/dokku/nginx-config-validator/directives"
+	"github.com/dokku/nginx-config-validator/paths"
 	"github.com/dokku/nginx-config-validator/policy"
 )
 
@@ -86,5 +87,36 @@ func TestVersionRulesAreLowRiskWarnings(t *testing.T) {
 		if _, ok := Find(meta.ID); !ok {
 			t.Errorf("%s is not in the catalog", meta.ID)
 		}
+	}
+}
+
+func TestAnalysisTakesNginxMinFromTheDistro(t *testing.T) {
+	tables, err := data.Parse([]byte("[]"), []byte(`[{"name": "ubuntu-26.04", "nginx_min": "1.29.4", "nginx_max": "1.29.4"}]`), []byte("[]"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		nginx policy.Nginx
+		query bool
+	}{
+		{policy.Nginx{Distro: "ubuntu-26.04"}, false},
+		{policy.Nginx{Min: "1.28.0"}, true},
+	} {
+		c := NewContext(&Config{Loaded: true}, &policy.Policy{Version: 1, Nginx: tc.nginx}, paths.Checker{})
+		c.SetTables(tables)
+		if got := c.Analysis().Variable("host").Query; got != tc.query {
+			t.Errorf("%+v: $host may hold ? = %t, want %t", tc.nginx, got, tc.query)
+		}
+	}
+}
+
+func TestVersionStateIsComputedOncePerCheck(t *testing.T) {
+	c := NewContext(&Config{Loaded: true}, &policy.Policy{Version: 1, Nginx: policy.Nginx{Min: "1.0.0"}}, paths.Checker{})
+	first := versionsFor(c, nil)
+	if versionsFor(c, nil) != first {
+		t.Error("the version state is recomputed within a check")
+	}
+	if removed, ok := first.removedIn("ssl"); !ok || removed != "1.25.1" || first.removed["ssl"] != "1.25.1" {
+		t.Errorf("removedIn(ssl) = %q, %t, and is not cached", removed, ok)
 	}
 }

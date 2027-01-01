@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/dokku/nginx-config-validator/data"
+	"github.com/dokku/nginx-config-validator/directives"
 	"github.com/dokku/nginx-config-validator/policy"
 	"github.com/dokku/nginx-config-validator/rules"
 )
@@ -115,13 +116,13 @@ func TestDeprecatedDirectiveMessages(t *testing.T) {
 			name:   "deprecated parameter",
 			config: "events {}\nhttp {\n  server {\n    listen 443 ssl http2;\n  }\n}\n",
 			nginx:  policy.Nginx{Max: "1.26.0"},
-			want:   "the http2 parameter of the listen directive (http2) is deprecated since nginx 1.25.1, and nginx.max is 1.26.0; use the http2 directive instead",
+			want:   "the http2 parameter of the listen directive (\"http2\") is deprecated since nginx 1.25.1, and nginx.max is 1.26.0; use the http2 directive instead",
 		},
 		{
 			name:   "removed parameter",
 			config: "events {}\nhttp {\n  aio sendfile;\n}\n",
 			nginx:  policy.Nginx{Max: "1.22.0"},
-			want:   "the sendfile parameter of the aio directive (sendfile) was removed in nginx 1.21.5, and nginx.max is 1.22.0",
+			want:   "the sendfile parameter of the aio directive (\"sendfile\") was removed in nginx 1.21.5, and nginx.max is 1.22.0",
 		},
 		{
 			name:   "removed directive",
@@ -133,7 +134,7 @@ func TestDeprecatedDirectiveMessages(t *testing.T) {
 			name:   "deprecated directive on a distro",
 			config: "events {}\nhttp {\n  server {\n    listen 443 ssl http2;\n  }\n}\n",
 			nginx:  policy.Nginx{Distro: "debian-13"},
-			want:   "the http2 parameter of the listen directive (http2) is deprecated since nginx 1.25.1, and nginx.distro debian-13 ships nginx 1.26.3; use the http2 directive instead",
+			want:   "the http2 parameter of the listen directive (\"http2\") is deprecated since nginx 1.25.1, and nginx.distro debian-13 ships nginx 1.26.3; use the http2 directive instead",
 		},
 	}
 	for _, tc := range cases {
@@ -211,10 +212,38 @@ func TestNginxVersionCVE(t *testing.T) {
 		}
 	}
 
-	report, _ := checkVersions(t, "nginx-version-cve", config, policy.Nginx{Min: "1.24.0", Max: "1.24.0"}, "")
-	want := "CVE-2099-0001 (Overflow in a test module, severity medium) affects nginx 1.24.0, which is between nginx.min 1.24.0 and nginx.max 1.24.0; fixed in 1.25.3+, 1.24.1+, so raise nginx.min past it"
-	if len(report.Findings) == 1 && report.Findings[0].Message != want {
-		t.Errorf("message\n  got  %s\n  want %s", report.Findings[0].Message, want)
+	messages := []struct {
+		name  string
+		nginx policy.Nginx
+		want  []string
+	}{
+		{
+			name:  "nginx.min affected, with a fix on its branch",
+			nginx: policy.Nginx{Min: "1.24.0", Max: "1.24.0"},
+			want:  []string{"CVE-2099-0001 (Overflow in a test module, severity medium) affects nginx 1.24.0, which is between nginx.min 1.24.0 and nginx.max 1.24.0; the fix for its branch is in 1.24.1, so raise nginx.min to 1.24.1"},
+		},
+		{
+			name:  "nginx.min affected, with no fix on its branch",
+			nginx: policy.Nginx{Min: "1.22.0", Max: "1.22.0"},
+			want:  []string{"CVE-2099-0001 (Overflow in a test module, severity medium) affects nginx 1.22.0, which is between nginx.min 1.22.0 and nginx.max 1.22.0; its branch has no fix, and it is fixed in 1.25.3, so raise nginx.min to 1.25.3"},
+		},
+		{
+			name:  "a fixed stable nginx.min and the default nginx.max",
+			nginx: policy.Nginx{Min: "1.30.9"},
+			want:  []string{"CVE-2099-0002 (Use-after-free in a test module) affects nginx 1.31.0, which is between nginx.min 1.30.9 and nginx.max " + directives.LatestVersion() + "; nginx.min 1.30.9 is not affected, so lower nginx.max below 1.31.0"},
+		},
+	}
+	for _, tc := range messages {
+		report, _ := checkVersions(t, "nginx-version-cve", config, tc.nginx, "")
+		if len(report.Findings) != len(tc.want) {
+			t.Errorf("%s: got %d findings, want %d: %+v", tc.name, len(report.Findings), len(tc.want), report.Findings)
+			continue
+		}
+		for i, finding := range report.Findings {
+			if finding.Message != tc.want[i] {
+				t.Errorf("%s: message\n  got  %s\n  want %s", tc.name, finding.Message, tc.want[i])
+			}
+		}
 	}
 }
 

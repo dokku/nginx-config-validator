@@ -47,7 +47,7 @@ type Distro struct {
 	// Name is the policy's nginx.distro value, such as ubuntu-22.04
 	Name string `json:"name"`
 
-	// Image is the container image the table was read from
+	// Image is the container image the table was read from, pinned by digest
 	Image string `json:"image"`
 
 	// Archives are the archive components counted
@@ -72,16 +72,16 @@ func (d Distro) HasModule(module string) bool {
 
 // CVE is one nginx security advisory
 type CVE struct {
-	// ID is the CVE ID, or the advisory's own ID when it has none
+	// ID is the CVE ID; advisories without one are left out of the table
 	ID string `json:"id"`
 
 	// Title is the advisory's title on nginx.org
 	Title string `json:"title"`
 
-	// Severity is nginx.org's severity, when the advisory gives one
+	// Severity is nginx.org's severity, when the advisory gives one: major, medium or low
 	Severity string `json:"severity,omitempty"`
 
-	// Advisory links to the advisory
+	// Advisory links to the advisory, always over https
 	Advisory string `json:"advisory,omitempty"`
 
 	// Vulnerable are the affected releases, each a range such as 1.1.3-1.23.1 or a single release
@@ -90,6 +90,21 @@ type CVE struct {
 	// NotVulnerable are the fixed releases, each such as 1.31.11+, meaning that release and later ones of its branch;
 	// the newest also covers every later release
 	NotVulnerable []string `json:"not_vulnerable,omitempty"`
+}
+
+// KnownSeverity returns whether a value is one of the severities nginx.org uses
+func KnownSeverity(value string) bool {
+	return value == "major" || value == "medium" || value == "low"
+}
+
+// HasControl returns whether text holds a control character, which could change how a finding prints
+func HasControl(text string) bool {
+	for _, r := range text {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return true
+		}
+	}
+	return false
 }
 
 // Tables are the data tables the version-aware rules read

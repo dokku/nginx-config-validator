@@ -14,4 +14,19 @@ The risk is always `low`, so a `max_risk` ceiling never makes it refuse.
 
 ## Examples
 
-With `nginx.min: 1.24.0` and `nginx.max: 1.24.0`, every advisory affecting 1.24.0 is reported. With `nginx.distro: debian-12`, none is.
+The rule reads only the policy, so these examples are policies.
+
+Warned for any config, since advisories affect nginx 1.24.0:
+
+```yaml
+nginx:
+  min: 1.24.0
+  max: 1.24.0
+```
+
+Allowed for any config, since distro packages carry fixes without changing the version:
+
+```yaml
+nginx:
+  distro: debian-12
+```

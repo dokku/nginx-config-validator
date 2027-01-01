@@ -64,3 +64,14 @@ func TestSymbolModulesAreTableModules(t *testing.T) {
 		}
 	}
 }
+
+func TestReadDistroRefusesUnknownSymbols(t *testing.T) {
+	output := "version 1.18.0-6\nsymbol libnginx-mod-new ngx_http_brand_new_module\n"
+	if _, err := readDistro("ubuntu-22.04", "ubuntu:22.04", strings.NewReader(output), map[string]bool{}); err == nil {
+		t.Error("expected an error for a symbol that maps to no table module")
+	}
+	output = "version 1.18.0-6\nsymbol libnginx-mod-rtmp ngx_rtmp_live_module\nsymbol nginx-core ngx_max_module\n"
+	if _, err := readDistro("ubuntu-22.04", "ubuntu:22.04", strings.NewReader(output), map[string]bool{}); err != nil {
+		t.Errorf("ignored symbols: %v", err)
+	}
+}

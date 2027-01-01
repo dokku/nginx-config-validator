@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/dokku/nginx-config-validator/analysis"
-	"github.com/dokku/nginx-config-validator/data"
 	"github.com/dokku/nginx-config-validator/directives"
 	"github.com/dokku/nginx-config-validator/paths"
 	"github.com/dokku/nginx-config-validator/policy"
@@ -91,7 +90,7 @@ func (c *Context) Analysis() *analysis.Analysis {
 	}
 	nginxMin := c.Policy.Nginx.Min
 	if c.Policy.Nginx.Distro != "" {
-		nginxMin, _ = NginxRange(c.Policy, data.Bundled())
+		nginxMin, _ = NginxRange(c.Policy, c.Tables())
 	}
 	a := analysis.New(nginxMin)
 	if !wholeConfig(c) && !c.Policy.Allow.FragmentCaptures {

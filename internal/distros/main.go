@@ -45,6 +45,54 @@ var symbolModules = map[string]string{
 	"ngx_http_array_var_module":           "array_var",
 }
 
+// ignoredSymbols are symbols ending in _module that are not directive table modules: nginx's own arrays and counters,
+// filter modules without directives, and third-party modules outside the directive tables. Any other symbol that maps
+// to no table module fails the run, so a new module is never dropped unnoticed.
+var ignoredSymbols = map[string]bool{
+	"ngx_add_module":                      true,
+	"ngx_max_module":                      true,
+	"ngx_http_max_module":                 true,
+	"ngx_mail_max_module":                 true,
+	"ngx_stream_max_module":               true,
+	"ngx_http_header_count_module":        true,
+	"ngx_http_chunked_filter_module":      true,
+	"ngx_http_header_filter_module":       true,
+	"ngx_http_not_modified_filter_module": true,
+	"ngx_http_postpone_filter_module":     true,
+	"ngx_http_range_body_filter_module":   true,
+	"ngx_http_range_header_filter_module": true,
+	"ngx_http_static_module":              true,
+	"ngx_http_v2_filter_module":           true,
+	"ngx_http_v3_filter_module":           true,
+	"ngx_http_write_filter_module":        true,
+	"ngx_stream_write_filter_module":      true,
+	"ngx_quic_module":                     true,
+	"ngx_js_fetch_module":                 true,
+	"ngx_js_http_module":                  true,
+	"ngx_js_ngx_module":                   true,
+	"ngx_js_shared_dict_module":           true,
+	"ngx_js_stream_module":                true,
+	"ndk_http_module":                     true,
+	"ngx_http_auth_pam_module":            true,
+	"ngx_http_auth_spnego_module":         true,
+	"ngx_http_brotli_filter_module":       true,
+	"ngx_http_brotli_static_module":       true,
+	"ngx_http_cache_purge_module":         true,
+	"ngx_http_dav_ext_module":             true,
+	"ngx_http_fancyindex_module":          true,
+	"ngx_http_geoip2_module":              true,
+	"ngx_stream_geoip2_module":            true,
+	"ngx_http_modsecurity_module":         true,
+	"ngx_http_push_stream_module":         true,
+	"ngx_http_subs_filter_module":         true,
+	"ngx_http_uploadprogress_module":      true,
+	"ngx_http_upstream_fair_module":       true,
+	"ngx_nchan_module":                    true,
+}
+
+// ignoredPrefixes are symbol prefixes of third-party modules outside the directive tables
+var ignoredPrefixes = []string{"ngx_rtmp_"}
+
 func main() {
 	out := flag.String("out", "data/distros.json", "the file to write")
 	flag.Parse()
@@ -127,8 +175,12 @@ func readDistro(name string, image string, r io.Reader, known map[string]bool) (
 			if len(fields) < 3 {
 				continue
 			}
-			if module, ok := symbolModule(fields[2], known); ok {
+			module, ok := symbolModule(fields[2], known)
+			switch {
+			case ok:
 				modules[module] = true
+			case !ignored(fields[2]):
+				return d, fmt.Errorf("the %s symbol of %s is not a directive table module; map it in symbolModules or list it in ignoredSymbols", fields[2], fields[1])
 			}
 		}
 	}
@@ -156,6 +208,19 @@ func readDistro(name string, image string, r io.Reader, known map[string]bool) (
 	sort.Strings(d.Modules)
 	sort.Strings(d.Packages)
 	return d, nil
+}
+
+// ignored returns whether a symbol is known not to be a directive table module
+func ignored(symbol string) bool {
+	if ignoredSymbols[symbol] {
+		return true
+	}
+	for _, prefix := range ignoredPrefixes {
+		if strings.HasPrefix(symbol, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // upstreamVersion returns the upstream part of a Debian package version: 1:1.18.0-6ubuntu14 gives 1.18.0

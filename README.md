@@ -155,7 +155,7 @@ Each argument's kind is kept by hand in `directives/argkinds.yaml`, with the C f
 The version-aware rules read the tables in `data`:
 
 - `data/deprecations.json`, kept by hand: deprecated directives and parameters, each with the nginx release that deprecated it, the release that removed it when known, and a link to nginx's CHANGES file or the nginx commit.
-- `data/distros.json`: the nginx releases and modules each distro packages in its own archives. A daily CI job rebuilds it and opens a pull request when it changes. To rebuild it by hand, with docker:
+- `data/distros.json`: the nginx releases and modules each distro packages in its own archives, read from distro images pinned by digest in `internal/distros/distros.sh`. A daily CI job rebuilds it and opens a pull request naming the changed distros and fields. A rebuilt table may not raise a distro's `nginx_min`, which a test holds; raising it is a hand edit. To rebuild it by hand, with docker:
 
   ```shell
   bash internal/distros/distros.sh
@@ -166,6 +166,8 @@ The version-aware rules read the tables in `data`:
   ```shell
   curl -sL https://nginx.org/en/security_advisories.html | go run ./internal/cves -out data/cves.json
   ```
+
+Both jobs run the Go checks before opening a pull request. Pull requests opened by GitHub Actions do not start the CI workflow, so maintainers close and reopen a data pull request to run CI on it.
 
 ## What it does not cover
 
