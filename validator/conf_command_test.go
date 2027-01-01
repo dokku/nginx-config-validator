@@ -80,3 +80,44 @@ func TestDokkuOpenRestyIncludeConfCommandsAndNjsDirectives(t *testing.T) {
 		e.run(t, include(true, scripting), "http", fixtures)
 	}
 }
+
+// njsTuning are njs directives the tables take from njs's generic slot handlers, with values they accept
+var njsTuning = []string{
+	"js_fetch_timeout 60s;", "js_fetch_verify on;", "js_fetch_verify_depth 1;", "js_fetch_protocols TLSv1.2;",
+	"js_fetch_buffer_size 16k;", "js_fetch_max_response_buffer_size 1m;", "js_fetch_keepalive 0;",
+	"js_fetch_keepalive_requests 100;", "js_fetch_keepalive_time 1h;", "js_fetch_keepalive_timeout 60s;",
+	"js_context_reuse 128;", "js_context_reuse_max_size 4m;",
+}
+
+func TestDokkuNjsTuningNeedsScripting(t *testing.T) {
+	e := confCommandEnv(t)
+	for _, scripting := range []bool{false, true} {
+		app := []fixture{}
+		fragment := []fixture{}
+		for _, directive := range njsTuning {
+			f := fixture{name: directive, allow: scripting}
+			if !scripting {
+				f.rule = "scripting-directive"
+			}
+			f.config = "server { " + directive + " }"
+			app = append(app, f)
+			f.config = directive
+			fragment = append(fragment, f)
+		}
+		e.run(t, e.app(true, scripting), "http", app)
+		e.run(t, include(true, scripting), "http", fragment)
+	}
+}
+
+func TestDokkuConfCommandNamesIgnoreCase(t *testing.T) {
+	e := confCommandEnv(t)
+	for _, directive := range []string{"ssl_conf_command", "lua_ssl_conf_command", "js_fetch_conf_command"} {
+		e.run(t, e.app(true, true), "http", []fixture{
+			{name: directive + " Options", config: "server { " + directive + " Options PrioritizeChaCha; }", allow: true},
+			{name: directive + " options", config: "server { " + directive + " options PrioritizeChaCha; }", allow: true},
+			{name: directive + " OPTIONS", config: "server { " + directive + " OPTIONS PrioritizeChaCha; }", allow: true},
+			{name: directive + " Certificate", config: "server { " + directive + " Certificate {outside}/missing.pem; }", rule: "read-path"},
+			{name: directive + " certificate", config: "server { " + directive + " certificate {outside}/missing.pem; }", rule: "read-path"},
+		})
+	}
+}

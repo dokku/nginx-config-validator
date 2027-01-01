@@ -308,19 +308,20 @@ func pickTildeRegex(args []string, entry *KindEntry) []Kind {
 	return kinds
 }
 
-// confCommandsWithoutFiles are the OpenSSL SSL_CONF commands whose value is not a file or directory; every other
-// command's value is checked as a file path (ngx_event_openssl.c: ngx_ssl_conf_commands)
+// confCommandsWithoutFiles are the OpenSSL SSL_CONF commands whose value is not a file or directory, in lower case;
+// every other command's value is checked as a file path (ngx_event_openssl.c: ngx_ssl_conf_commands). nginx sets
+// SSL_CONF_FLAG_FILE, so OpenSSL matches command names without regard to case.
 var confCommandsWithoutFiles = map[string]bool{
-	"CipherString": true, "Ciphersuites": true, "Options": true, "MinProtocol": true, "MaxProtocol": true,
-	"Protocol": true, "Curves": true, "Groups": true, "SignatureAlgorithms": true, "ClientSignatureAlgorithms": true,
-	"ECDHParameters": true, "NumTickets": true, "RecordPadding": true, "VerifyMode": true,
+	"cipherstring": true, "ciphersuites": true, "options": true, "minprotocol": true, "maxprotocol": true,
+	"protocol": true, "curves": true, "groups": true, "signaturealgorithms": true, "clientsignaturealgorithms": true,
+	"ecdhparameters": true, "numtickets": true, "recordpadding": true, "verifymode": true,
 }
 
 // pickConfCommand handles ssl_conf_command and its upstream forms: a command name, then a value that OpenSSL opens
 // when the command takes a file
 func pickConfCommand(args []string, entry *KindEntry) []Kind {
 	kinds := repeat(KindLiteral, len(args))
-	if len(args) > 1 && !confCommandsWithoutFiles[args[0]] {
+	if len(args) > 1 && !confCommandsWithoutFiles[strings.ToLower(args[0])] {
 		kinds[1] = KindFilePath
 	}
 	return kinds
