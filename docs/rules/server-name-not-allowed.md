@@ -4,7 +4,7 @@ Refuses a `server_name` value that is not an entry of `domains.allow`. nginx sen
 
 Host names are compared with entries without case, as nginx lowercases them. Wildcard names such as `*.example.com` and `.example.com` must equal an entry: an entry `*.example.com` allows that wildcard, not the names under it. Regex names (starting with `~`) must equal an entry unless `domains.allow_regex` is set, and `_`, `""` and names with a variable such as `$hostname` must equal an entry unless `domains.allow_catch_all` is set.
 
-With `domains.allow` empty, the default, the rule finds nothing. It does not stop a config from receiving requests for hosts no server names, which nginx sends to the default server of an address and port.
+Without a `domains` section, the default, the rule finds nothing. A `domains` section with an empty `allow` list allows no `server_name` at all. It does not stop a config from receiving requests for hosts no server names, which nginx sends to the default server of an address and port.
 
 | Risk | Default action |
 |---|---|

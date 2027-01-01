@@ -22,3 +22,28 @@ func TestListenPort(t *testing.T) {
 		}
 	}
 }
+
+func TestListenHost(t *testing.T) {
+	cases := map[string]struct {
+		host     string
+		explicit bool
+	}{
+		"80":             {"", false},
+		"*:80":           {"", false},
+		"[::]:80":        {"", false},
+		"0.0.0.0:80":     {"", false},
+		"127.0.0.1:80":   {"127.0.0.1", true},
+		"127.0.0.1":      {"127.0.0.1", true},
+		"[::1]:443":      {"::1", true},
+		"[::1]":          {"::1", true},
+		"localhost":      {"localhost", true},
+		"localhost:8080": {"localhost", true},
+		"[::1":           {"[::1", true},
+	}
+	for address, want := range cases {
+		host, explicit := listenHost(address)
+		if host != want.host || explicit != want.explicit {
+			t.Errorf("listenHost(%q) = %q, %v, want %q, %v", address, host, explicit, want.host, want.explicit)
+		}
+	}
+}
