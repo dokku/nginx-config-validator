@@ -183,6 +183,10 @@ var servePath = rule{
 			}
 		}
 		for _, arg := range Args(c, n) {
+			if c.Option("mode") == "deny" && strings.HasSuffix(n.Name(), "_store") && arg.Value == "on" {
+				c.Report(n, "%s on is not allowed, since it saves responses under the root", n.Name())
+				continue
+			}
 			if arg.Kind != directives.KindFilePath || arg.Value == "off" {
 				continue
 			}

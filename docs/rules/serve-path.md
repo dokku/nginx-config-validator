@@ -16,7 +16,7 @@ nginx drops a trailing `/` from `root` and appends the uri to it as text, and an
 
 | Option | Values | Default | Meaning |
 |---|---|---|---|
-| `mode` | paths, deny | `paths` | `paths` contains values in `paths.serve`; `deny` allows only `off` |
+| `mode` | paths, deny | `paths` | `paths` contains values in `paths.serve`; `deny` allows only `off`, also for `*_store`, whose `on` saves responses under the root |
 
 ## Examples
 
