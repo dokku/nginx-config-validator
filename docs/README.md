@@ -28,3 +28,4 @@
 | [deprecated-directive](rules/deprecated-directive.md) | low | warn |
 | [module-unavailable](rules/module-unavailable.md) | low | warn |
 | [nginx-version-cve](rules/nginx-version-cve.md) | low | warn |
+| [reserved-name](rules/reserved-name.md) | high | refuse |

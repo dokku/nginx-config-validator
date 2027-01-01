@@ -32,6 +32,15 @@ type DokkuApp struct {
 	// AllowFragmentCaptures keeps safe regex captures usable in paths. Set it only when every other config nginx loads
 	// into the same http block is trusted, since their maps can set the captures.
 	AllowFragmentCaptures bool
+
+	// ReservedPrefixes are upstream and shared memory zone name prefixes the config may not declare or refer to, such as
+	// the prefix of the names dokku gives its own upstreams and zones. Empty leaves the reserved-name rule without
+	// prefixes.
+	ReservedPrefixes []string
+
+	// ReservedAllowed are the upstream names dokku renders for this app. The config may refer to them, and declare each
+	// as an upstream block with a zone of the same name, but not as any other zone
+	ReservedAllowed []string
 }
 
 // Policy returns the dokku-app policy: an app's nginx.conf, checked against the host's filesystem
@@ -40,7 +49,7 @@ func (d DokkuApp) Policy() *policy.Policy {
 	if d.LogDir != "" {
 		logs = append(logs, d.LogDir)
 	}
-	return &policy.Policy{
+	p := &policy.Policy{
 		Version: 1,
 		Paths: policy.Paths{
 			Check:   "resolve",
@@ -62,6 +71,8 @@ func (d DokkuApp) Policy() *policy.Policy {
 			"nginx-version-cve":     {Action: policy.ActionOff},
 		},
 	}
+	reserve(p, d.ReservedPrefixes, d.ReservedAllowed)
+	return p
 }
 
 // OpenRestyLogDir is the directory inside the OpenResty container that include files may write logs to
@@ -78,12 +89,21 @@ type DokkuOpenRestyInclude struct {
 	// AllowFragmentCaptures keeps safe regex captures usable in paths. Set it only when every other config nginx loads
 	// into the same http block is trusted, since their maps can set the captures.
 	AllowFragmentCaptures bool
+
+	// ReservedPrefixes are upstream and shared memory zone name prefixes the config may not declare or refer to, such as
+	// the prefix of the names dokku gives its own upstreams and zones. Empty leaves the reserved-name rule without
+	// prefixes.
+	ReservedPrefixes []string
+
+	// ReservedAllowed are the upstream names dokku renders for this app. The config may refer to them, and declare each
+	// as an upstream block with a zone of the same name, but not as any other zone
+	ReservedAllowed []string
 }
 
 // Policy returns the dokku-openresty-include policy: an include file for the OpenResty proxy, whose paths exist
 // inside the proxy's container, so they are compared as text
 func (d DokkuOpenRestyInclude) Policy() *policy.Policy {
-	return &policy.Policy{
+	p := &policy.Policy{
 		Version: 1,
 		Paths: policy.Paths{
 			Check: "lexical",
@@ -105,4 +125,28 @@ func (d DokkuOpenRestyInclude) Policy() *policy.Policy {
 			"nginx-version-cve":           {Action: policy.ActionOff},
 		},
 	}
+	reserve(p, d.ReservedPrefixes, d.ReservedAllowed)
+	return p
+}
+
+// reserve turns on the reserved-name rule with the given prefixes and allowed names, and leaves the policy as it is
+// when there are no prefixes
+func reserve(p *policy.Policy, prefixes []string, allowed []string) {
+	if len(prefixes) == 0 {
+		return
+	}
+	options := map[string]any{"prefixes": anyList(prefixes)}
+	if len(allowed) > 0 {
+		options["allowed"] = anyList(allowed)
+	}
+	p.Rules["reserved-name"] = policy.RuleConfig{Action: policy.ActionRefuse, Options: options}
+}
+
+// anyList copies a list of strings into the form policy options hold
+func anyList(values []string) []any {
+	list := make([]any, 0, len(values))
+	for _, value := range values {
+		list = append(list, value)
+	}
+	return list
 }
