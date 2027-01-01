@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"strings"
 
+	"github.com/dokku/nginx-config-validator/data"
 	"github.com/dokku/nginx-config-validator/units"
 	"go.yaml.in/yaml/v3"
 )
@@ -220,6 +221,11 @@ func (p *Policy) Validate() error {
 
 	if p.Nginx.Distro != "" && (p.Nginx.Min != "" || p.Nginx.Max != "" || len(p.Nginx.Modules) > 0) {
 		add("nginx.distro may not be set together with nginx.min, nginx.max or nginx.modules")
+	}
+	if p.Nginx.Distro != "" {
+		if _, ok := data.Bundled().Distro(p.Nginx.Distro); !ok {
+			add("nginx.distro must be one of %s, got %q", strings.Join(data.Bundled().DistroNames(), ", "), p.Nginx.Distro)
+		}
 	}
 	for _, field := range []struct{ name, value string }{{"nginx.min", p.Nginx.Min}, {"nginx.max", p.Nginx.Max}} {
 		if field.value != "" && field.value != "latest" && !isVersion(field.value) {

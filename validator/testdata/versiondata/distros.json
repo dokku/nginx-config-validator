@@ -1,0 +1,6 @@
+[
+  {"name": "ubuntu-22.04", "image": "ubuntu:22.04", "archives": ["main", "universe"], "nginx_min": "1.18.0", "nginx_max": "1.18.0", "packages": ["nginx-core"],
+   "modules": ["event", "http", "http_core", "http_log", "http_proxy", "http_rewrite", "nginx", "stream", "stream_core", "stream_proxy"]},
+  {"name": "debian-13", "image": "debian:13", "archives": ["main"], "nginx_min": "1.26.3", "nginx_max": "1.26.3", "packages": ["nginx", "libnginx-mod-http-lua"],
+   "modules": ["event", "http", "http_core", "http_log", "http_proxy", "lua", "nginx", "stream", "stream_core"]}
+]

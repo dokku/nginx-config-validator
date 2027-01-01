@@ -57,6 +57,9 @@ func (d DokkuApp) Policy() *policy.Policy {
 			"read-path":             {Action: policy.ActionRefuse, Options: map[string]any{"mode": "caller-readable"}},
 			"log-path":              {Action: policy.ActionRefuse, Options: map[string]any{"captures": "allow"}},
 			"cache-path":            {Action: policy.ActionRefuse, Options: map[string]any{"mode": "paths"}},
+			"deprecated-directive":  {Action: policy.ActionOff},
+			"module-unavailable":    {Action: policy.ActionOff},
+			"nginx-version-cve":     {Action: policy.ActionOff},
 		},
 	}
 }
@@ -97,6 +100,9 @@ func (d DokkuOpenRestyInclude) Policy() *policy.Policy {
 			"log-path":                    {Action: policy.ActionRefuse, Options: map[string]any{"captures": "deny"}},
 			"cache-path":                  {Action: policy.ActionRefuse, Options: map[string]any{"mode": "deny"}},
 			"alias-prefix-slash-mismatch": {Action: policy.ActionOff},
+			"deprecated-directive":        {Action: policy.ActionOff},
+			"module-unavailable":          {Action: policy.ActionOff},
+			"nginx-version-cve":           {Action: policy.ActionOff},
 		},
 	}
 }

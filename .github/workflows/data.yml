@@ -1,0 +1,59 @@
+---
+name: data
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cves:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: rebuild the CVE table
+        run: |
+          curl -fsSL https://nginx.org/en/security_advisories.html -o "$RUNNER_TEMP/advisories.html"
+          go run ./internal/cves -out data/cves.json < "$RUNNER_TEMP/advisories.html"
+      - name: test the table
+        run: go test ./data/
+      - uses: peter-evans/create-pull-request@v8
+        with:
+          branch: data/cves
+          delete-branch: true
+          add-paths: data/cves.json
+          commit-message: "chore: update the nginx CVE table"
+          title: "chore: update the nginx CVE table"
+          body: "nginx.org's security advisories changed."
+
+  distros:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: rebuild the distro table
+        run: bash internal/distros/distros.sh
+      - name: test the table
+        run: go test ./data/
+      - uses: peter-evans/create-pull-request@v8
+        with:
+          branch: data/distros
+          delete-branch: true
+          add-paths: data/distros.json
+          commit-message: "chore: update the distro table"
+          title: "chore: update the distro table"
+          body: "The nginx packages of a covered distro changed."

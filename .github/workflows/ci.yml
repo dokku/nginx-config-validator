@@ -35,4 +35,4 @@ jobs:
         run: npx -y markdownlint-cli@0.50.0 -c .github/linters/.markdown-lint.yml "**/*.md" --ignore tmp --ignore node_modules
       - name: shellcheck
         if: ${{ !cancelled() }}
-        run: shellcheck internal/generate/generate.sh
+        run: shellcheck internal/generate/generate.sh internal/distros/distros.sh internal/distros/inspect.sh
