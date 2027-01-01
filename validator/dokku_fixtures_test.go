@@ -90,6 +90,19 @@ func (e dokkuEnv) app(variablePaths bool, scripting bool) *policy.Policy {
 	}.Policy()
 }
 
+// shared returns the dokku-app policy with the app's domains and the TLS ports filled in
+func (e dokkuEnv) shared(serverNames []string, tlsPorts []int) *policy.Policy {
+	return presets.DokkuApp{
+		ConfRoot:    e.confRoot,
+		IncludeDirs: []string{e.confRoot, e.confD},
+		LogDir:      e.logDir,
+		CacheDirs:   []string{e.cacheDir},
+		ServeDirs:   []string{e.serveDir, e.mountDir},
+		ServerNames: serverNames,
+		TLSPorts:    tlsPorts,
+	}.Policy()
+}
+
 // include returns the dokku-openresty-include policy, keeping captures usable in fragments as app does
 func include(variablePaths bool, scripting bool) *policy.Policy {
 	return presets.DokkuOpenRestyInclude{AllowScripting: scripting, AllowVariablePaths: variablePaths, AllowFragmentCaptures: true}.Policy()
@@ -204,6 +217,10 @@ func TestDokkuDefaultTemplate(t *testing.T) {
 			if err != nil || !report.Allowed {
 				t.Fatalf("expected %s to pass with variable_paths %v: %v %s", fixture, variablePaths, err, describe(report))
 			}
+		}
+		report, err := e.check(t, e.shared([]string{"app.example.com"}, []int{443}), "http", config)
+		if err != nil || !report.Allowed {
+			t.Fatalf("expected %s to pass with its domain and TLS port: %v %s", fixture, err, describe(report))
 		}
 	}
 }
@@ -650,4 +667,64 @@ func TestLiteralDotBeforeURIMessage(t *testing.T) {
 			t.Errorf("%s: findings = %s, want the literal segment ..", config, found)
 		}
 	}
+}
+
+// TestSharedSockets checks the listen parameters and server names that reach the servers of other configs nginx
+// loads into the same http block: socket options apply to every server on an address and port, and a server that
+// names another app's domain can take its requests
+func TestSharedSockets(t *testing.T) {
+	e := newDokkuEnv(t)
+	e.run(t, e.shared([]string{"app.example.com", "*.app.example.com", "App2.Example.com"}, []int{443, 8443}), "http", []fixture{
+		{name: "proxy protocol on a shared port", config: "server { listen 80 proxy_protocol; server_name app.example.com; }", rule: "listen-socket-option"},
+		{name: "backlog", config: "server { listen 80 backlog=10; }", rule: "listen-socket-option"},
+		{name: "reuseport", config: "server { listen [::]:80 reuseport; }", rule: "listen-socket-option"},
+		{name: "bind", config: "server { listen 127.0.0.1:80 bind; }", rule: "listen-socket-option"},
+		{name: "ipv6only", config: "server { listen [::]:80 ipv6only=on; }", rule: "listen-socket-option"},
+		{name: "so_keepalive", config: "server { listen 80 so_keepalive=on; }", rule: "listen-socket-option"},
+		{name: "deferred", config: "server { listen 80 deferred; }", rule: "listen-socket-option"},
+		{name: "ssl on a plain port", config: "server { listen 80 ssl; }", rule: "listen-socket-option"},
+		{name: "ssl on an address without a port", config: "server { listen 127.0.0.1 ssl; }", rule: "listen-socket-option"},
+		{name: "ssl on an ipv6 address without a port", config: "server { listen [::1] ssl; }", rule: "listen-socket-option"},
+		{name: "another app's domain", config: "server { listen 80; server_name victim.test; }", rule: "server-name-not-allowed"},
+		{name: "another app's domain beside its own", config: "server { server_name app.example.com victim.test; }", rule: "server-name-not-allowed"},
+		{name: "wildcard not listed", config: "server { server_name *.example.com; }", rule: "server-name-not-allowed"},
+		{name: "name under an allowed wildcard", config: "server { server_name other.app.example.com; }", rule: "server-name-not-allowed"},
+		{name: "dot wildcard of an allowed name", config: "server { server_name .app.example.com; }", rule: "server-name-not-allowed"},
+		{name: "regex name", config: `server { server_name ~^app\.example\.com$; }`, rule: "server-name-not-allowed"},
+		{name: "catch-all name", config: "server { server_name _; }", rule: "server-name-not-allowed"},
+		{name: "empty name", config: `server { server_name ""; }`, rule: "server-name-not-allowed"},
+		{name: "hostname variable", config: "server { server_name $hostname; }", rule: "server-name-not-allowed"},
+
+		{name: "ssl on a TLS port", config: "server { listen 443 ssl; listen [::]:443 ssl; server_name app.example.com; }", allow: true},
+		{name: "ssl and http2 on another TLS port", config: "server { listen 127.0.0.1:8443 ssl http2; }", allow: true},
+		{name: "http2 on a plain port", config: "server { listen 50051 http2; }", allow: true},
+		{name: "quic", config: "server { listen 443 quic; listen [::]:443 quic; }", allow: true},
+		{name: "plain listen on listener addresses", config: "server { listen 10.0.0.1:80; listen [fd00::1]:80; listen *:80; listen 80; }", allow: true},
+		{name: "allowed names in another case", config: "server { server_name APP.example.com app2.example.com; }", allow: true},
+		{name: "allowed wildcard", config: "server { server_name *.app.example.com; }", allow: true},
+	})
+}
+
+// TestSharedSocketsUnset checks that the ssl and server_name checks stay off when the caller leaves the TLS ports and
+// domains empty, while socket options are still refused
+func TestSharedSocketsUnset(t *testing.T) {
+	e := newDokkuEnv(t)
+	e.run(t, e.shared(nil, nil), "http", []fixture{
+		{name: "ssl on any port", config: "server { listen 80 ssl; }", allow: true},
+		{name: "any server name", config: "server { server_name victim.test _ ~x; }", allow: true},
+		{name: "proxy protocol", config: "server { listen 80 proxy_protocol; }", rule: "listen-socket-option"},
+	})
+	e.run(t, include(false, false), "server", []fixture{
+		{name: "proxy protocol in an include", config: "listen 80 proxy_protocol;", rule: "listen-socket-option"},
+	})
+	e.run(t, presets.DokkuOpenRestyInclude{ServerNames: []string{"app.example.com"}, TLSPorts: []int{443}}.Policy(), "server", []fixture{
+		{name: "another app's domain in an include", config: "server_name victim.test;", rule: "server-name-not-allowed"},
+		{name: "ssl on a plain port in an include", config: "listen 80 ssl;", rule: "listen-socket-option"},
+		{name: "own domain and TLS port in an include", config: "server_name app.example.com; listen 443 ssl;", allow: true},
+	})
+	p := e.shared(nil, nil)
+	p.Domains = &policy.Domains{}
+	e.run(t, p, "http", []fixture{
+		{name: "any server name with an empty domains section", config: "server { server_name victim.test; }", allow: true},
+	})
 }

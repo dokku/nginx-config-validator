@@ -123,6 +123,10 @@ type Listen struct {
 	Ports       []int    `yaml:"ports,omitempty" json:"ports,omitempty"`
 	Addresses   []string `yaml:"addresses,omitempty" json:"addresses,omitempty"`
 	AllowParams []string `yaml:"allow_params,omitempty" json:"allow_params,omitempty"`
+
+	// TLSPorts are the ports every config nginx loads uses only for TLS. listen-socket-option refuses ssl on other
+	// ports, since ssl applies to every server on the same address and port. Empty leaves ssl unchecked.
+	TLSPorts []int `yaml:"tls_ports,omitempty" json:"tls_ports,omitempty"`
 }
 
 // Names is the prefix for names shared across configs
@@ -296,6 +300,11 @@ func (p *Policy) Validate() error {
 		for _, port := range p.Listen.Ports {
 			if port < 1 || port > 65535 {
 				add("listen.ports entries must be between 1 and 65535, got %d", port)
+			}
+		}
+		for _, port := range p.Listen.TLSPorts {
+			if port < 1 || port > 65535 {
+				add("listen.tls_ports entries must be between 1 and 65535, got %d", port)
 			}
 		}
 		for _, address := range p.Listen.Addresses {

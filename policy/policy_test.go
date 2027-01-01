@@ -33,6 +33,7 @@ listen:
   ports: [80, 443]
   addresses: []
   allow_params: [ssl, http2, quic]
+  tls_ports: [443]
 names:
   prefix: app-
 limits:
@@ -111,6 +112,7 @@ func TestLoadRefusesInvalidPolicies(t *testing.T) {
 		"bad hostnames mode":     "version: 1\nupstreams:\n  hostnames: some\n",
 		"bad tls":                "version: 1\ntls:\n  min: TLSv2\n",
 		"bad port":               "version: 1\nlisten:\n  ports: [0]\n",
+		"bad tls port":           "version: 1\nlisten:\n  tls_ports: [65536]\n",
 		"custom rule id":         "version: 1\ncustom_rules:\n  - {id: mine, risk: low, action: warn, message: m, expr: 'true'}\n",
 		"two documents":          "version: 1\n---\nversion: 1\n",
 		"custom rule no expr":    "version: 1\ncustom_rules:\n  - {id: custom-x, risk: low, action: warn, message: m}\n",

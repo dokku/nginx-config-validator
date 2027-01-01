@@ -41,6 +41,13 @@ type DokkuApp struct {
 	// ReservedAllowed are the upstream names dokku renders for this app. The config may refer to them, and declare each
 	// as an upstream block with a zone of the same name, but not as any other zone
 	ReservedAllowed []string
+	// ServerNames are the app's domains, the only server_name values the config may use. Empty leaves
+	// server_name unchecked.
+	ServerNames []string
+
+	// TLSPorts are the ports every app uses only for TLS, the only ports listen may use ssl on. Empty leaves ssl
+	// unchecked.
+	TLSPorts []int
 }
 
 // Policy returns the dokku-app policy: an app's nginx.conf, checked against the host's filesystem
@@ -70,9 +77,11 @@ func (d DokkuApp) Policy() *policy.Policy {
 			"module-unavailable":       {Action: policy.ActionOff},
 			"nginx-version-cve":        {Action: policy.ActionOff},
 			"inherited-http-directive": {Action: policy.ActionRefuse},
+			"listen-socket-option":     {Action: policy.ActionRefuse},
 		},
 	}
 	reserve(p, d.ReservedPrefixes, d.ReservedAllowed)
+	shareSockets(p, d.ServerNames, d.TLSPorts)
 	return p
 }
 
@@ -99,6 +108,13 @@ type DokkuOpenRestyInclude struct {
 	// ReservedAllowed are the upstream names dokku renders for this app. The config may refer to them, and declare each
 	// as an upstream block with a zone of the same name, but not as any other zone
 	ReservedAllowed []string
+	// ServerNames are the app's domains, the only server_name values the config may use. Empty leaves
+	// server_name unchecked.
+	ServerNames []string
+
+	// TLSPorts are the ports every app uses only for TLS, the only ports listen may use ssl on. Empty leaves ssl
+	// unchecked.
+	TLSPorts []int
 }
 
 // Policy returns the dokku-openresty-include policy: an include file for the OpenResty proxy, whose paths exist
@@ -125,10 +141,23 @@ func (d DokkuOpenRestyInclude) Policy() *policy.Policy {
 			"module-unavailable":          {Action: policy.ActionOff},
 			"nginx-version-cve":           {Action: policy.ActionOff},
 			"inherited-http-directive":    {Action: policy.ActionRefuse},
+			"listen-socket-option":        {Action: policy.ActionRefuse},
 		},
 	}
 	reserve(p, d.ReservedPrefixes, d.ReservedAllowed)
+	shareSockets(p, d.ServerNames, d.TLSPorts)
 	return p
+}
+
+// shareSockets fills in the server names and TLS ports of a config that shares nginx's listening sockets with
+// other apps, leaving each section out when it is empty
+func shareSockets(p *policy.Policy, serverNames []string, tlsPorts []int) {
+	if len(serverNames) > 0 {
+		p.Domains = &policy.Domains{Allow: append([]string{}, serverNames...)}
+	}
+	if len(tlsPorts) > 0 {
+		p.Listen = &policy.Listen{TLSPorts: append([]int{}, tlsPorts...)}
+	}
 }
 
 // reserve turns on the reserved-name rule with the given prefixes and allowed names, and leaves the policy as it is

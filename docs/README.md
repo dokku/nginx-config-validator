@@ -32,3 +32,5 @@
 | [nginx-version-cve](rules/nginx-version-cve.md) | low | warn |
 | [reserved-name](rules/reserved-name.md) | high | refuse |
 | [inherited-http-directive](rules/inherited-http-directive.md) | high | off |
+| [listen-socket-option](rules/listen-socket-option.md) | high | off |
+| [server-name-not-allowed](rules/server-name-not-allowed.md) | high | refuse |
