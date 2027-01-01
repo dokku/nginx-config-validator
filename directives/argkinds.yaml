@@ -469,6 +469,7 @@ geoip2:
   args: [file-path]
   category: [read-file]
   outside_tables: true
+  http_main_only: true
   source: ngx_http_geoip2_module/ngx_http_geoip2_module.c:ngx_http_geoip2
 geoip_city:
   args: [file-path, literal]

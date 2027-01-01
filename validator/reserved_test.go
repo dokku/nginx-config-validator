@@ -217,9 +217,9 @@ func TestReservedNameAllowsOtherNames(t *testing.T) {
 limit_req_zone $binary_remote_addr zone=app-req:1m rate=1r/s;
 limit_conn_zone $binary_remote_addr zone=app-conn:1m;
 proxy_cache_path {cache}/p keys_zone=app-cache:1m;
-ssl_session_cache shared:app-ssl:1m;
 lua_shared_dict app-dict 1m;
 server {
+  ssl_session_cache shared:app-ssl:1m;
   location / { proxy_pass http://app-5000; limit_req zone=app-req; limit_conn app-conn 1; proxy_cache app-cache; }
   location /self { proxy_pass http://dokku_app_5000; }
   location /grpc { grpc_pass grpc://dokku_app_5000; }

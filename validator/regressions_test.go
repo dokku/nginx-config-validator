@@ -44,7 +44,7 @@ func TestPathRegressions(t *testing.T) {
 		{name: "resolver on a unix socket", config: "resolver unix:/dev/log; server { }", rule: "unix-socket-upstream"},
 		{name: "resolver on a unix socket after an address", config: "resolver 127.0.0.1 UNIX:/dev/log valid=10s; server { }", rule: "unix-socket-upstream"},
 
-		{name: "resolver on an address", config: "resolver 127.0.0.11 valid=30s ipv6=off; server { }", allow: true},
+		{name: "resolver on an address", config: "server { resolver 127.0.0.11 valid=30s ipv6=off; }", allow: true},
 		{name: "error page redirect with scheme", config: "server { error_page 404 $scheme://$host/404; }", allow: true},
 		{name: "error page redirect", config: "server { error_page 404 https://example.com/404; }", allow: true},
 		{name: "proxy with a literal host and a variable path", config: "server { location / { proxy_pass http://127.0.0.1:5000$request_uri; } }", allow: true},

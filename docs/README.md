@@ -31,3 +31,4 @@
 | [module-unavailable](rules/module-unavailable.md) | low | warn |
 | [nginx-version-cve](rules/nginx-version-cve.md) | low | warn |
 | [reserved-name](rules/reserved-name.md) | high | refuse |
+| [inherited-http-directive](rules/inherited-http-directive.md) | high | off |

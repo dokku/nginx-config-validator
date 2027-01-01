@@ -118,6 +118,17 @@ type KindEntry struct {
 
 	// OutsideTables marks a directive from a module the tables are not generated from, which rules still check
 	OutsideTables bool `yaml:"outside_tables,omitempty"`
+
+	// HTTPMainOnly marks a directive outside the tables that its module only accepts at the top level of the http
+	// block, so nothing inherits it
+	HTTPMainOnly bool `yaml:"http_main_only,omitempty"`
+}
+
+// HTTPMainOnly returns whether argkinds.yaml marks a directive outside the tables as one its module only accepts at the
+// top level of the http block
+func HTTPMainOnly(name string) bool {
+	entry, ok := kindEntries[name]
+	return ok && entry.OutsideTables && entry.HTTPMainOnly
 }
 
 //go:embed argkinds.yaml

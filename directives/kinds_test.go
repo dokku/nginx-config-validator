@@ -20,6 +20,9 @@ func TestHandEntriesAreInTheTables(t *testing.T) {
 		if outside && len(Lookup(name)) > 0 {
 			t.Errorf("argkinds.yaml marks %s as outside the tables, but the tables have it", name)
 		}
+		if kindEntries[name].HTTPMainOnly && !outside {
+			t.Errorf("argkinds.yaml marks %s as http main only, which only applies to directives outside the tables", name)
+		}
 	}
 }
 

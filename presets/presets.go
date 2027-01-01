@@ -60,15 +60,16 @@ func (d DokkuApp) Policy() *policy.Policy {
 		},
 		Allow: policy.Allow{Scripting: d.AllowScripting, VariablePaths: d.AllowVariablePaths, FragmentCaptures: d.AllowFragmentCaptures},
 		Rules: map[string]policy.RuleConfig{
-			"include-not-allowed":   {Action: policy.ActionOff},
-			"autoindex-not-allowed": {Action: policy.ActionOff},
-			"serve-path":            {Action: policy.ActionRefuse, Options: map[string]any{"mode": "paths"}},
-			"read-path":             {Action: policy.ActionRefuse, Options: map[string]any{"mode": "caller-readable"}},
-			"log-path":              {Action: policy.ActionRefuse, Options: map[string]any{"captures": "allow"}},
-			"cache-path":            {Action: policy.ActionRefuse, Options: map[string]any{"mode": "paths"}},
-			"deprecated-directive":  {Action: policy.ActionOff},
-			"module-unavailable":    {Action: policy.ActionOff},
-			"nginx-version-cve":     {Action: policy.ActionOff},
+			"include-not-allowed":      {Action: policy.ActionOff},
+			"autoindex-not-allowed":    {Action: policy.ActionOff},
+			"serve-path":               {Action: policy.ActionRefuse, Options: map[string]any{"mode": "paths"}},
+			"read-path":                {Action: policy.ActionRefuse, Options: map[string]any{"mode": "caller-readable"}},
+			"log-path":                 {Action: policy.ActionRefuse, Options: map[string]any{"captures": "allow"}},
+			"cache-path":               {Action: policy.ActionRefuse, Options: map[string]any{"mode": "paths"}},
+			"deprecated-directive":     {Action: policy.ActionOff},
+			"module-unavailable":       {Action: policy.ActionOff},
+			"nginx-version-cve":        {Action: policy.ActionOff},
+			"inherited-http-directive": {Action: policy.ActionRefuse},
 		},
 	}
 	reserve(p, d.ReservedPrefixes, d.ReservedAllowed)
@@ -123,6 +124,7 @@ func (d DokkuOpenRestyInclude) Policy() *policy.Policy {
 			"deprecated-directive":        {Action: policy.ActionOff},
 			"module-unavailable":          {Action: policy.ActionOff},
 			"nginx-version-cve":           {Action: policy.ActionOff},
+			"inherited-http-directive":    {Action: policy.ActionRefuse},
 		},
 	}
 	reserve(p, d.ReservedPrefixes, d.ReservedAllowed)
