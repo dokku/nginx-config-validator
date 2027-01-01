@@ -315,6 +315,9 @@ func validateInput(in Input) error {
 	if in.FS == nil {
 		return errors.New("no filesystem")
 	}
+	if _, ok := in.FS.(fs.StatFS); !ok {
+		return errors.New("the filesystem must implement io/fs.StatFS, so that files are checked before they are opened")
+	}
 	if !strings.HasPrefix(in.Entry, "/") {
 		return fmt.Errorf("the entry file %q must be an absolute path", in.Entry)
 	}
@@ -413,7 +416,7 @@ func (l *loader) nodes(statements []*nginxconfig.Statement, parent *rules.Node, 
 			continue
 		}
 
-		files, err := nginxconfig.IncludeFilesFS(l.fsys, statement.Args()[0], l.confRoot)
+		files, err := nginxconfig.IncludeFilesFS(globFS{l.fsys}, statement.Args()[0], l.confRoot)
 		if err != nil {
 			return nil, fmt.Errorf("%s:%d: %w", statement.File, statement.Line, err)
 		}
@@ -447,23 +450,22 @@ func (l *loader) read(file string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	info, err := fs.Stat(l.fsys, fsPath)
+	f, err := paths.OpenRegular(l.fsys, fsPath)
+	if errors.Is(err, paths.ErrNotRegular) {
+		return nil, fmt.Errorf("%s is not a regular file", file)
+	}
 	if err != nil {
 		return nil, readError(file, err)
 	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", file)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, readError(file, err)
 	}
 	remaining := l.limits.MaxBytes - l.bytes
 	if info.Size() > remaining {
 		return nil, fmt.Errorf("the config is larger than %d bytes", l.limits.MaxBytes)
 	}
-
-	f, err := l.fsys.Open(fsPath)
-	if err != nil {
-		return nil, readError(file, err)
-	}
-	defer f.Close()
 	readLimit := remaining
 	if readLimit < math.MaxInt64 {
 		readLimit++
@@ -489,3 +491,51 @@ func readError(file string, err error) error {
 	}
 	return fmt.Errorf("unable to read %s: %w", file, err)
 }
+
+// globFS is the filesystem include globs are expanded through. It lists only directories and opens only regular files
+// and directories, so a named pipe or a device in an include pattern is never opened: opening one can block or act on
+// the device.
+type globFS struct {
+	fsys fs.FS
+}
+
+// Open opens a regular file, through paths.OpenRegular, or a directory. fs.Glob lists directories with ReadDir and
+// does not call it.
+func (g globFS) Open(name string) (fs.File, error) {
+	info, err := statFile(g.fsys, name)
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return g.fsys.Open(name)
+	}
+	return paths.OpenRegular(g.fsys, name)
+}
+
+// Stat returns a file's info without opening it
+func (g globFS) Stat(name string) (fs.FileInfo, error) {
+	return statFile(g.fsys, name)
+}
+
+// ReadDir lists a directory
+func (g globFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	info, err := statFile(g.fsys, name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, &fs.PathError{Op: "readdir", Path: name, Err: errNotDirectory}
+	}
+	return fs.ReadDir(g.fsys, name)
+}
+
+// statFile returns a file's info through the filesystem's Stat, without opening the file
+func statFile(fsys fs.FS, name string) (fs.FileInfo, error) {
+	statFS, ok := fsys.(fs.StatFS)
+	if !ok {
+		return nil, errors.New("the filesystem must implement io/fs.StatFS")
+	}
+	return statFS.Stat(name)
+}
+
+var errNotDirectory = errors.New("not a directory")

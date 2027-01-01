@@ -63,7 +63,7 @@ if err != nil {
 }
 
 report, err := validator.Check(ctx, validator.Input{
-    FS:       os.DirFS("/"),
+    FS:       validator.RootFS("/"),
     Entry:    "/etc/nginx/conf.d/app.conf",
     Context:  "http",
     ConfRoot: "/etc/nginx",
@@ -83,7 +83,10 @@ An error from `Check` means the check could not finish, and callers must treat i
 
 Files are read only through the given `fs.FS`, using absolute nginx paths from its root. Include globs are expanded with the parser's `IncludeFilesFS`, so they follow nginx's rules.
 
-- Only regular files are read. A directory, named pipe or device is an error.
+- Only regular files are read. A directory, named pipe or device is an error, whether an include or glob names it or a directive such as `ssl_certificate` reads it.
+- The filesystem must implement `io/fs.StatFS`, as `os.DirFS` and `validator.RootFS` do. `embed.FS` and the result of `fs.Sub` do not, and are refused with an error.
+- With `validator.RootFS`, a named pipe or device is never opened, even when it replaces a regular file while the check runs. On Linux, files are opened with `O_PATH`, their type is checked on that descriptor, and only a regular file is reopened, through `/proc/self/fd`, which must be mounted. On other Unix systems, files are opened with `O_NONBLOCK` and `O_NOCTTY`, so a named pipe cannot block the check, but a device's open is still run.
+- With any other filesystem, such as `os.DirFS`, a file's type is checked before it is opened and again after. A file that someone swaps for a named pipe or device between the two is still opened, which can block the check in a way no context deadline interrupts, or run the device's open. Use `validator.RootFS` when someone else can change the files a config names.
 - Includes may nest 10 deep, and a cycle is an error.
 - A check reads at most 1000 files and 16 MiB in total.
 - Blocks may nest 64 deep, counted from the fragment's top level and continuing through included files, so an include inside two blocks adds to those two. Deeper nesting is an error.

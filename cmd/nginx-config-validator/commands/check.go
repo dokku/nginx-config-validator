@@ -156,7 +156,7 @@ func (c *CheckCommand) run(ctx context.Context, arguments map[string]command.Arg
 	}
 
 	result, err := validator.Check(ctx, validator.Input{
-		FS:             os.DirFS("/"),
+		FS:             validator.RootFS("/"),
 		Entry:          entry,
 		Context:        c.context,
 		ConfRoot:       confRoot,
