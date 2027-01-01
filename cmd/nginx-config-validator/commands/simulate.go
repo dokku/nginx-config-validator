@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"strings"
 
 	"github.com/dokku/nginx-config-validator/simulate"
@@ -135,6 +136,24 @@ func (c *SimulateCommand) run(ctx context.Context, arguments map[string]command.
 		return command.NewUsageError("unknown scheme %q, expected http or https", c.scheme)
 	}
 
+	uri := arguments["uri"].StringValue()
+	if !strings.HasPrefix(uri, "/") {
+		return command.NewUsageError("the uri %q must start with /", uri)
+	}
+	for i := 0; i < len(uri); i++ {
+		if uri[i] <= ' ' || uri[i] == 0x7f {
+			return command.NewUsageError("the uri %q holds a space or control character, which cannot be sent in a request line", uri)
+		}
+	}
+	if c.address != "" {
+		if _, err := netip.ParseAddr(c.address); err != nil {
+			return command.NewUsageError("the address %q is not an IP address", c.address)
+		}
+	}
+	if c.port < 0 || c.port > 65535 {
+		return command.NewUsageError("the port %d is not between 1 and 65535", c.port)
+	}
+
 	config, err := loadConfig(ctx, arguments["file"].StringValue(), c.confRoot, c.context)
 	if err != nil {
 		return err
@@ -145,7 +164,7 @@ func (c *SimulateCommand) run(ctx context.Context, arguments map[string]command.
 		Scheme:  c.scheme,
 		Address: c.address,
 		Port:    c.port,
-		URI:     arguments["uri"].StringValue(),
+		URI:     uri,
 	}, c.prefix)
 	if err != nil {
 		return couldNotCheck(err.Error(), nil)

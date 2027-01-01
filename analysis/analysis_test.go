@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -312,6 +313,21 @@ func TestKeepsURIStart(t *testing.T) {
 	for value, want := range map[string]bool{"/a": true, "$uri": true, "$1": false, "a": false, "$document_root/x": false, "": false} {
 		if got := a.KeepsURIStart(Parse(value)); got != want {
 			t.Errorf("KeepsURIStart(%q) = %v, want %v", value, got, want)
+		}
+	}
+}
+
+func TestPortableRegexRefusesEmptyRepeats(t *testing.T) {
+	refused := []string{`^/(a|)*x$`, `^/(a*)+x$`, `^/(a*)*x$`, `^/(?:a?){2,}x$`, `^/(a?){1,3}x$`, `^/(|a)+$`}
+	for _, pattern := range refused {
+		if _, problem := PortableRegex(pattern, false); !strings.Contains(problem, "empty string") {
+			t.Errorf("%s: problem = %q, want the empty repeat refused", pattern, problem)
+		}
+	}
+	allowed := []string{`^/(a)*x$`, `^/(a+)+x$`, `^/(ab?)*$`, `^/(a?)x$`, `^/(a*){1}x$`, `^/a*$`}
+	for _, pattern := range allowed {
+		if _, problem := PortableRegex(pattern, false); problem != "" {
+			t.Errorf("%s: problem = %q, want it portable", pattern, problem)
 		}
 	}
 }

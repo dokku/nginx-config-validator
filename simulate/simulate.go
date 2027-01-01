@@ -141,6 +141,9 @@ func Simulate(config *rules.Config, request Request, prefix string) (*Result, er
 			request.Port = 443
 		}
 	}
+	if request.Port < 1 || request.Port > 65535 {
+		return nil, fmt.Errorf("the port %d is not between 1 and 65535", request.Port)
+	}
 	address, err := netip.ParseAddr(request.Address)
 	if err != nil {
 		return nil, fmt.Errorf("the address %q is not an IP address", request.Address)
@@ -186,6 +189,7 @@ func (s *state) run(address netip.Addr) (*Result, error) {
 	s.server = srv
 	s.result.ServerMatch = match
 	s.result.Server = blockOf(srv.node)
+	s.result.NotFollowed = append(s.result.NotFollowed, s.model.notFollowed...)
 	s.result.NotFollowed = append(s.result.NotFollowed, srv.conf.notFollowed...)
 
 	rc, loc, err := s.findLocation(srv.conf)
@@ -215,9 +219,16 @@ func (s *state) run(address netip.Addr) (*Result, error) {
 	s.result.Path = s.requestFilename(loc)
 	if len(loc.tryFiles) > 0 {
 		s.result.TryFiles = s.tryFilesPath(loc, loc.tryFiles[0])
-		if fallback := loc.tryFiles[len(loc.tryFiles)-1]; strings.HasPrefix(fallback, "@") {
+		switch fallback := loc.tryFiles[len(loc.tryFiles)-1]; {
+		case strings.HasPrefix(fallback, "@"):
 			s.result.NotFollowed = append(s.result.NotFollowed, "try_files fallback to the named location "+fallback)
+		case strings.HasPrefix(fallback, "="):
+			s.result.NotFollowed = append(s.result.NotFollowed, "try_files fallback to the status "+strings.TrimPrefix(fallback, "="))
+		default:
+			s.result.NotFollowed = append(s.result.NotFollowed, "try_files fallback to the uri "+fallback)
 		}
+	} else if loc.upstream == "" && strings.HasSuffix(s.result.URI, "/") {
+		s.result.NotFollowed = append(s.result.NotFollowed, "the internal redirect to an index file for a uri ending in /")
 	}
 	s.result.Upstream = loc.upstream
 	return s.result, nil

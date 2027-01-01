@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dokku/nginx-config-validator/rules"
@@ -82,6 +83,10 @@ var table = []tableRow{
 	{name: "merge_slashes off single slashes", request: Request{Host: "m.test", Port: 18081, URI: "/x/y"}, server: 58, location: 62, path: "/srv/m/x/y"},
 	{name: "exact before a non-portable regex", request: Request{Port: 18082, URI: "/ok"}, server: 67, location: 70, path: "/srv/r/ok"},
 	{name: "non-portable regex", request: Request{Port: 18082, URI: "/z"}, cannot: true},
+	{name: "repeated capture that cannot be empty", request: Request{Port: 18083, URI: "/rep/aax"}, server: 75, location: 78, path: "/srv/e/ra"},
+	{name: "repeated alternation with an empty branch", request: Request{Port: 18083, URI: "/emp/aax"}, cannot: true},
+	{name: "plus over a group that can be empty", request: Request{Port: 18083, URI: "/plus/aax"}, cannot: true},
+	{name: "star over a group that can be empty", request: Request{Port: 18083, URI: "/star/aax"}, cannot: true},
 }
 
 // loadFixture loads testdata/nginx.conf
@@ -161,6 +166,17 @@ func TestResultDetails(t *testing.T) {
 	if result.TryFiles != "/srv/a/tf/x" || result.Args != "q=1" {
 		t.Errorf("try_files = %q, args = %q", result.TryFiles, result.Args)
 	}
+	if !contains(result.NotFollowed, "try_files fallback to the uri /fallback.html") {
+		t.Errorf("not followed = %q, want the try_files fallback uri", result.NotFollowed)
+	}
+
+	result, err = Simulate(config, Request{Host: "a.test", Address: "127.0.0.1", Port: 18080, URI: "/static/"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(result.NotFollowed, "the internal redirect to an index file for a uri ending in /") {
+		t.Errorf("not followed = %q, want the index redirect", result.NotFollowed)
+	}
 
 	result, err = Simulate(config, Request{Host: "a.test", Address: "127.0.0.1", Port: 18080, URI: "/api/x"}, "")
 	if err != nil {
@@ -170,8 +186,65 @@ func TestResultDetails(t *testing.T) {
 		t.Errorf("upstream = %q", result.Upstream)
 	}
 
+	if _, err := Simulate(config, Request{Address: "127.0.0.1", Port: 18080 + 65536, URI: "/"}, ""); err == nil {
+		t.Error("Simulate answered for a port above 65535")
+	}
 	if _, err := Simulate(config, Request{Address: "127.0.0.1", Port: 9999, URI: "/"}, ""); err == nil {
 		t.Error("Simulate answered for a port no server listens on")
+	}
+}
+
+// contains returns whether a list holds a string
+func contains(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}
+
+// loadText loads a config written to a temporary file
+func loadText(t *testing.T, text string) *rules.Config {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "nginx.conf")
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	config, err := validator.Load(context.Background(), validator.Input{FS: os.DirFS("/"), Entry: path, ConfRoot: filepath.Dir(path)}, validator.DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return config
+}
+
+func TestUnixListenHasNoDefaultPort(t *testing.T) {
+	config := loadText(t, "http {\n  server {\n    listen unix:/run/a.sock;\n    server_name a.test;\n  }\n  server {\n    listen 80;\n    server_name b.test;\n  }\n}\n")
+	result, err := Simulate(config, Request{Host: "a.test", Port: 80, URI: "/"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Server.Line != 6 || result.ServerMatch != "default" {
+		t.Errorf("server = line %d (%s), want the default server on line 6, since the unix-only server does not listen on port 80", result.Server.Line, result.ServerMatch)
+	}
+}
+
+func TestErrorPageAndIndexAreNotFollowed(t *testing.T) {
+	config := loadText(t, "http {\n  error_page 404 /404.html;\n  server {\n    listen 80;\n    index main.html;\n    location / {\n      error_page 500 /500.html;\n    }\n  }\n}\n")
+	result, err := Simulate(config, Request{Port: 80, URI: "/a"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"error_page 404 /404.html", "index main.html", "error_page 500 /500.html"} {
+		found := false
+		for _, s := range result.NotFollowed {
+			if strings.HasPrefix(s, want+" at ") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("not followed = %q, want %q", result.NotFollowed, want)
+		}
 	}
 }
 

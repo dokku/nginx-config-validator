@@ -24,9 +24,11 @@ var upstreamDirectives = map[string]bool{
 
 // notFollowedDirectives are the directives simulate reports but does not follow
 var notFollowedDirectives = map[string]bool{
-	"rewrite": true,
-	"return":  true,
-	"if":      true,
+	"rewrite":    true,
+	"return":     true,
+	"if":         true,
+	"error_page": true,
+	"index":      true,
 }
 
 // location is a location block, or the server's own configuration at the top of its location levels, with the
@@ -96,6 +98,9 @@ type model struct {
 	servers []*server
 	addrs   []*listenAddr
 	prefix  string
+
+	// notFollowed are the http block's error_page and index statements
+	notFollowed []string
 }
 
 // newModel builds the model of a loaded config. Its top level is the main context, the inside of an http block, or
@@ -138,6 +143,8 @@ func newModel(config *rules.Config, prefix string) (*model, error) {
 			if len(n.Args()) == 1 {
 				mergeSlashes = n.Args()[0] == "on"
 			}
+		case "error_page", "index":
+			m.notFollowed = append(m.notFollowed, fmt.Sprintf("%s at %s:%d", statementText(n), n.File, n.Line))
 		}
 	}
 
@@ -179,6 +186,7 @@ func (m *model) newServer(node *rules.Node, statements []*rules.Node, httpConf *
 		defaultServer bool
 	}
 	listens := []listen{}
+	sawListen := false
 
 	for _, n := range statements {
 		args := n.Args()
@@ -198,6 +206,7 @@ func (m *model) newServer(node *rules.Node, statements []*rules.Node, httpConf *
 			if len(args) == 0 {
 				continue
 			}
+			sawListen = true
 			addr, port, ok, err := parseListen(args[0])
 			if err != nil {
 				return nil, fmt.Errorf("%s:%d: %w", n.File, n.Line, err)
@@ -217,7 +226,7 @@ func (m *model) newServer(node *rules.Node, statements []*rules.Node, httpConf *
 	if len(srv.names) == 0 {
 		srv.names = []serverName{{name: ""}}
 	}
-	if len(listens) == 0 {
+	if !sawListen {
 		listens = append(listens, listen{addr: netip.IPv4Unspecified(), port: 80})
 	}
 
