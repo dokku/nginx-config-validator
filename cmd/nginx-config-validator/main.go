@@ -40,6 +40,9 @@ func Commands(ctx context.Context, meta command.Meta) map[string]cli.CommandFact
 		"parse": func() (cli.Command, error) {
 			return &commands.ParseCommand{Meta: meta}, nil
 		},
+		"lsp": func() (cli.Command, error) {
+			return &commands.LSPCommand{Meta: meta}, nil
+		},
 		"rules": func() (cli.Command, error) {
 			return &commands.RulesCommand{Meta: meta}, nil
 		},

@@ -21,6 +21,7 @@ nginx-config-validator explain RULE_ID
 nginx-config-validator parse [--conf-root DIR] FILE
 nginx-config-validator dump [--conf-root DIR] FILE
 nginx-config-validator simulate [--host HOST] [--port PORT] [--format text|json] URI FILE
+nginx-config-validator lsp --policy policy.yml [--context BLOCK] [--conf-root DIR]
 ```
 
 `check` reads the file and every file it includes, then checks them against the policy.
@@ -35,6 +36,8 @@ nginx-config-validator simulate [--host HOST] [--port PORT] [--format text|json]
 `parse` prints the file's statements as JSON, with each statement's name, arguments, file and line, the statements of its block, and for an `include` the files it read and their statements. `dump` prints the file as config text with includes expanded in place, like `nginx -T` without running nginx: each `include` that read files is kept as a comment, an `include` that matched no files is printed as it is, and each part read from a file starts with a `# file:line` comment, with the path quoted when it holds a control character. Statements are printed byte for byte, like `cat` and `nginx -T`, so control characters in the config reach the terminal. Neither prints the body of a Lua block, which the parser skips. Both take no policy, so they follow every include the caller can read, within the same file, byte and depth limits as `check`. They are tools for the person who owns the config, not for checking configs from someone else.
 
 `simulate` shows which `server` and `location` nginx picks for a request, following nginx's own code, and the file path it would serve or the upstream it would proxy to: see [simulate](docs/simulate.md).
+
+`lsp` runs a language server over stdin and stdout that checks files as they are edited: see [language server](docs/lsp.md).
 
 Exit codes:
 
