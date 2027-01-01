@@ -43,6 +43,9 @@ func Commands(ctx context.Context, meta command.Meta) map[string]cli.CommandFact
 		"rules": func() (cli.Command, error) {
 			return &commands.RulesCommand{Meta: meta}, nil
 		},
+		"simulate": func() (cli.Command, error) {
+			return &commands.SimulateCommand{Meta: meta}, nil
+		},
 		"version": func() (cli.Command, error) {
 			return &command.VersionCommand{Meta: meta}, nil
 		},

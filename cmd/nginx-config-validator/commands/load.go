@@ -9,9 +9,10 @@ import (
 	"github.com/dokku/nginx-config-validator/validator"
 )
 
-// loadConfig reads a config and every include it names from the local filesystem, for parse and dump. The conf root
-// defaults to the file's directory.
-func loadConfig(ctx context.Context, file string, confRoot string) (*rules.Config, error) {
+// loadConfig reads a config and every include it names from the local filesystem, for parse, dump and simulate. The
+// conf root defaults to the file's directory, and blockContext is the block the file's top level sits in, main when
+// empty.
+func loadConfig(ctx context.Context, file string, confRoot string, blockContext string) (*rules.Config, error) {
 	entry, err := filepath.Abs(file)
 	if err != nil {
 		return nil, couldNotCheck("unable to find the file", err)
@@ -23,7 +24,7 @@ func loadConfig(ctx context.Context, file string, confRoot string) (*rules.Confi
 		return nil, couldNotCheck("unable to find the conf root", err)
 	}
 
-	config, err := validator.Load(ctx, validator.Input{FS: os.DirFS("/"), Entry: entry, ConfRoot: confRoot}, validator.DefaultLimits)
+	config, err := validator.Load(ctx, validator.Input{FS: os.DirFS("/"), Entry: entry, Context: blockContext, ConfRoot: confRoot}, validator.DefaultLimits)
 	if err != nil {
 		return nil, couldNotCheck(err.Error(), nil)
 	}
