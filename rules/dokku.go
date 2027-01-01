@@ -216,11 +216,11 @@ var servePath = rule{
 // checkRootAppend checks a root that requests with any uri can reach. nginx drops a trailing / from root and
 // appends the uri as text, and an internal redirect, such as one a backend asks for with X-Accel-Redirect, can set a
 // uri that does not start with /, so root /srv/app can name /srv/app-other. The directory holding the root's last
-// segment must be allowed.
+// segment must be allowed. nginx drops only one /, so root /srv/app// stays in /srv/app.
 func checkRootAppend(c *Context, n *Node, arg Arg) {
 	parts := append([]analysis.Part{}, arg.Parts...)
 	if last := len(parts) - 1; last >= 0 && !parts[last].IsVar() {
-		trimmed := strings.TrimRight(parts[last].Text, "/")
+		trimmed := strings.TrimSuffix(parts[last].Text, "/")
 		if trimmed == "" && last > 0 {
 			parts = parts[:last]
 		} else if trimmed != "" {
@@ -233,11 +233,13 @@ func checkRootAppend(c *Context, n *Node, arg Arg) {
 	}
 }
 
-// checkAliasParent checks that an alias without a trailing / has its parent in paths.serve where nginx appends text
-// to it: in a prefix location, since the prefix also matches longer names, and in a regex location that try_files
-// applies to, since try_files appends the file it found and the uri there need not start with /
+// checkAliasParent checks that an alias without a trailing / has its parent in paths.serve wherever nginx can append
+// text to it that does not start with /: in a prefix location, since the prefix also matches longer names; in an
+// exact location, since try_files removes the location name from a value and appends the rest; and in any location
+// outside a prefix or exact location starting with /, where try_files, also one in a nested location, appends a uri
+// that need not start with /
 func checkAliasParent(c *Context, n *Node, arg Arg) {
-	if _, ok := locationPrefix(c, n); !ok && (slashLocation(n) || !tryFilesApplies(n)) {
+	if _, ok := locationPrefix(c, n); !ok && !exactLocation(n) && slashLocation(n) {
 		return
 	}
 	static := withoutVariables(arg.Parts)
@@ -246,20 +248,18 @@ func checkAliasParent(c *Context, n *Node, arg Arg) {
 	}
 	parent := static[:strings.LastIndexByte(static, '/')+1]
 	if ok, _ := c.contained([]analysis.Part{{Text: parent}}, containment{dirs: c.Policy.Paths.Serve}); !ok {
-		c.Report(n, "alias %s without a trailing / must have its parent in an allowed directory, since nginx appends the rest of the uri to it", arg.Value)
+		c.Report(n, "alias %s without a trailing / must have its parent in an allowed directory, since nginx can append text to it that does not start with /", arg.Value)
 	}
 }
 
-// tryFilesApplies returns whether a try_files in the statement's block or one enclosing it can apply to the statement
-func tryFilesApplies(n *Node) bool {
-	for p := n.Parent; p != nil; p = p.Parent {
-		for _, child := range p.Children {
-			if child.Name() == "try_files" {
-				return true
-			}
-		}
+// exactLocation returns whether a statement sits directly in an exact location
+func exactLocation(n *Node) bool {
+	location := n.Enclosing("location")
+	if location == nil {
+		return false
 	}
-	return false
+	args := location.Args()
+	return len(args) == 2 && args[0] == "=" || len(args) == 1 && strings.HasPrefix(args[0], "=")
 }
 
 // withoutVariables returns a value with every variable empty

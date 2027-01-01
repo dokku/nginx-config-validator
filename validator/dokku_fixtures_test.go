@@ -579,7 +579,16 @@ func TestURIWithoutLeadingSlash(t *testing.T) {
 		{name: "root in a named location", config: "server { location @static { root {mount}; } }", rule: "serve-path"},
 		{name: "root in an if at the server level", config: "server { if ($request_method = GET) { root {mount}; } }", rule: "serve-path"},
 		{name: "alias in a regex location with try_files", config: "server { location ~ ^/s/ { alias {mount}; try_files $uri =404; } }", rule: "serve-path"},
-		{name: "alias in a regex location with a server try_files", config: "server { try_files $uri =404; location ~ ^/s/ { alias {mount}; } }", rule: "serve-path"},
+		{name: "alias in a regex location without try_files", config: "server { location ~ ^/s/ { alias {mount}; } }", rule: "serve-path"},
+		{name: "alias in a regex location with a nested try_files", config: `server { location ~ \.css$ { alias {mount}; location ~ \.css$ { try_files $uri =404; } } }`, rule: "serve-path"},
+		{name: "alias in a regex location with a nested prefix location", config: "server { location ~ -o { alias {mount}; location -o { try_files $uri =404; } } }", rule: "serve-path"},
+		{name: "alias in a named location", config: "server { location @static { alias {mount}; } }", rule: "serve-path"},
+		{name: "alias in an exact location", config: "server { location = /t { alias {mount}; try_files $uri-other/secret =404; } }", rule: "serve-path"},
+		{name: "alias in a one-argument exact location", config: "server { location =/t { alias {mount}; } }", rule: "serve-path"},
+		{name: "store under the document root of an alias", config: `server { location ~ \.dat$ { alias {mount}; proxy_store $document_root$uri; } }`, rule: "serve-path"},
+		{name: "file test under the document root of an alias", config: "server { location ~ -o { alias {mount}; if (-f $document_root$uri) { return 403; } } }", rule: "serve-path"},
+		{name: "script under the document root of an alias", config: `server { location ~ \.php$ { alias {mount}; fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name; } }`, rule: "serve-path"},
+		{name: "script under the real path root of an alias", config: `server { location ~ \.php$ { alias {mount}; fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name; } }`, rule: "serve-path"},
 		{name: "script name glued to the mount in a regex location", config: `server { location ~ \.php$ { fastcgi_param SCRIPT_FILENAME {mount}$fastcgi_script_name; } }`, rule: "serve-path"},
 		{name: "dot before the script name in a regex location", config: `server { location ~ \.php$ { fastcgi_param SCRIPT_FILENAME {mount}/.$fastcgi_script_name; } }`, rule: "dot-segment-in-path"},
 
@@ -589,7 +598,31 @@ func TestURIWithoutLeadingSlash(t *testing.T) {
 		{name: "root in a regex location inside a prefix location", config: `server { location /static/ { location ~ \.css$ { root {mount}; } } }`, allow: true},
 		{name: "alias in a regex location without try_files", config: `server { location ~ ^/s/app\.css$ { alias {mount}/app.css; } }`, allow: true},
 		{name: "alias with a trailing slash in a regex location with try_files", config: "server { location ~ ^/s/ { alias {mount}/; try_files $uri =404; } }", allow: true},
+		{name: "alias with a trailing slash in an exact location", config: "server { location = /t { alias {mount}/; try_files $uri-other/secret =404; } }", allow: true},
+		{name: "alias to a file in an exact location", config: "server { location = /app.css { alias {mount}/app.css; } }", allow: true},
+		{name: "alias in a regex location inside a prefix location", config: `server { location /s/ { location ~ \.css$ { alias {mount}; try_files $uri =404; } } }`, allow: true},
+		{name: "store under the document root of an alias with a trailing slash", config: `server { location ~ \.dat$ { alias {mount}/; proxy_store $document_root$uri; } }`, allow: true},
+		{name: "script under the document root of an alias with a trailing slash", config: `server { location ~ \.php$ { alias {mount}/; fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name; } }`, allow: true},
+		{name: "root with two trailing slashes at the server level", config: "server { root {mount}//; }", allow: true},
+		{name: "root in a one-argument exact location", config: "server { location =/app.css { root {mount}; } }", allow: true},
+		{name: "root in a one-argument prefix location", config: "server { location ^~/static/ { root {mount}; } }", allow: true},
 		{name: "script name glued to the mount in a prefix location", config: "server { location / { fastcgi_param SCRIPT_FILENAME {mount}$fastcgi_script_name; } }", allow: true},
 		{name: "script name after the mount in a regex location", config: `server { location ~ \.php$ { fastcgi_param SCRIPT_FILENAME {mount}/$fastcgi_script_name; } }`, allow: true},
 	})
+}
+
+// TestLiteralDotBeforeURIMessage checks that a literal .. before a uri variable is reported as a literal segment, not
+// as one its variables make
+func TestLiteralDotBeforeURIMessage(t *testing.T) {
+	e := newDokkuEnv(t)
+	for _, config := range []string{"server { try_files /..$uri =404; }", "server { rewrite ^ /..$uri; }"} {
+		report, err := e.check(t, e.app(true, false), "http", config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := describe(report)
+		if !strings.Contains(found, "may not use the . or .. segment ..") || strings.Contains(found, "empty or short") {
+			t.Errorf("%s: findings = %s, want the literal segment ..", config, found)
+		}
+	}
 }

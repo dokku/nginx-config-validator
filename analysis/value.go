@@ -172,20 +172,8 @@ type segmentValue string
 // otherSegment stands for any segment text that is not "", "." or ".."
 const otherSegment segmentValue = "\x00other"
 
-// uriDot stands for a . segment at the start or end of a uri variable's value. It is harmless on its own, since it
-// only names the same directory, but it becomes .. next to a literal .
-const uriDot segmentValue = "\x00uridot"
-
 // concatSegment joins two segment values
 func concatSegment(a, b segmentValue) segmentValue {
-	switch {
-	case a == uriDot && b == "", a == "" && b == uriDot:
-		return uriDot
-	case a == uriDot && b == ".", a == "." && b == uriDot:
-		return ".."
-	case a == uriDot || b == uriDot:
-		return otherSegment
-	}
 	if a == otherSegment || b == otherSegment {
 		return otherSegment
 	}
@@ -260,17 +248,20 @@ func (a *Analysis) DotSegments(parts []Part) []string {
 		}
 
 		v := a.Variable(part.Var)
+		switch {
+		case v.Class == ClassURI && v.Empty:
+			if current.dot() {
+				found = append(found, current.text.String())
+			}
+			current.values[""] = true
+			current.values[otherSegment] = true
+			current.text.WriteString(part.String())
+			continue
+		}
 		switch v.Class {
 		case ClassSegment:
 			current.add(part.String(), "", otherSegment)
-		case ClassURI:
-			if a.slashURI && !v.Empty {
-				closeSegment()
-				current.add(part.String(), "", otherSegment)
-				continue
-			}
-			a.addURI(current, part, v.Empty, &found)
-		case ClassRoot:
+		case ClassURI, ClassRoot:
 			closeSegment()
 			current.add(part.String(), "", otherSegment)
 		default:
@@ -279,35 +270,6 @@ func (a *Analysis) DotSegments(parts []Part) []string {
 	}
 	closeSegment()
 	return found
-}
-
-// addURI adds a uri variable to the segment being read. The uri need not start with /, so its first segment joins
-// the one before it, and it can start or end in a . segment, which is harmless alone but forms .. with a literal .
-// beside it. When the uri holds a /, the joined segment closes and a new one starts with what the uri ends in.
-func (a *Analysis) addURI(current *segmentState, part Part, empty bool, found *[]string) {
-	first := []segmentValue{uriDot, otherSegment, ""}
-	joined := newSegment()
-	joined.values = map[segmentValue]bool{}
-	for value := range current.values {
-		for _, start := range first {
-			joined.values[concatSegment(value, start)] = true
-		}
-	}
-	if joined.dot() {
-		*found = append(*found, current.text.String()+part.String())
-		delete(joined.values, ".")
-		delete(joined.values, "..")
-	}
-	if empty {
-		for value := range current.values {
-			joined.values[value] = true
-		}
-	}
-	joined.values[""] = true
-	joined.values[uriDot] = true
-	joined.values[otherSegment] = true
-	current.values = joined.values
-	current.text.WriteString(part.String())
 }
 
 // Anchor is where a path value starts, which decides the directory it is contained by
@@ -326,8 +288,9 @@ type Anchor struct {
 }
 
 // Anchor returns the directory a path value is contained by: the whole value when it has no variables, the literal
-// text before a uri variable when it ends in /, or the complete literal segments before any other variable. A uri
-// variable after text that does not end in / can extend the last segment, as in /srv/app$uri naming /srv/app-other.
+// text before a uri variable when the uri starts with / or the text ends in /, or the complete literal segments before
+// any other variable. Where the uri need not start with /, it can extend the last segment, as in /srv/app$uri naming
+// /srv/app-other.
 func (a *Analysis) Anchor(parts []Part) Anchor {
 	if len(parts) == 0 {
 		return Anchor{Problem: "the value is empty"}

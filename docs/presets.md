@@ -39,7 +39,7 @@ These presets replace the checks in dokku's `nginx-vhosts` and `openresty-vhosts
 - Regex captures are refused in paths, since maps in other apps' configs can set them, unless `AllowFragmentCaptures` is set.
 - `resolver` addresses on unix sockets are refused.
 - An include cycle is refused.
-- A `root` that requests with a uri not starting with `/` can reach, at the server level or in a regex or named location, must have its parent in a serve directory, so `root` naming a storage mount itself is refused there. The same goes for an `alias` without a trailing `/` in a regex location that a `try_files` applies to. See [serve-path](rules/serve-path.md).
+- A `root` that requests with a uri not starting with `/` can reach, at the server level or in a regex or named location, must have its parent in a serve directory, so `root` naming a storage mount itself is refused there. The same goes for an `alias` without a trailing `/` in an exact, regex or named location outside a prefix location starting with `/`. See [serve-path](rules/serve-path.md).
 
 They allow some configs those checks refused:
 

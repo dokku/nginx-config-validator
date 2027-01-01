@@ -225,7 +225,7 @@ func slashLocation(n *Node) bool {
 func slashName(args []string) bool {
 	switch {
 	case len(args) == 1:
-		return strings.HasPrefix(args[0], "/")
+		return strings.HasPrefix(args[0], "/") || strings.HasPrefix(args[0], "=/") || strings.HasPrefix(args[0], "^~/")
 	case len(args) == 2 && (args[0] == "=" || args[0] == "^~"):
 		return strings.HasPrefix(args[1], "/")
 	}

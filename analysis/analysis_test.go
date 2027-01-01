@@ -244,10 +244,11 @@ func TestDotSegments(t *testing.T) {
 		{"/srv/app/x$1", []string{}},
 		{"/srv/app/$1$1", []string{}},
 		{"/srv/app$uri", []string{}},
-		{"/srv/app$uri..", []string{"app$uri.."}},
+		{"/srv/app$uri..", []string{"$uri.."}},
 		{"/srv/app$uri.html", []string{}},
 		{"/srv/app/$uri", []string{}},
-		{"/srv/app/.$uri", []string{".$uri"}},
+		{"/srv/app/.$uri", []string{"."}},
+		{"/srv/app/..$uri", []string{".."}},
 		{"/srv/app/x.$uri", []string{}},
 		{"/srv/app/$uri.", []string{"$uri."}},
 		{"$document_root/..", []string{".."}},
@@ -260,13 +261,6 @@ func TestDotSegments(t *testing.T) {
 	for _, c := range cases {
 		if got := a.DotSegments(Parse(c.value)); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("DotSegments(%q) = %q, want %q", c.value, got, c.want)
-		}
-	}
-
-	slash := a.WithSlashURI()
-	for value, want := range map[string][]string{"/srv/app/.$uri": {"."}, "/srv/app$uri": {}, "/srv/app/$uri.": {"$uri."}} {
-		if got := slash.DotSegments(Parse(value)); !reflect.DeepEqual(got, want) {
-			t.Errorf("WithSlashURI().DotSegments(%q) = %q, want %q", value, got, want)
 		}
 	}
 }

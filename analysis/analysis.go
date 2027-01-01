@@ -73,7 +73,8 @@ type Analysis struct {
 	scriptNameEmpty bool
 
 	// slashURI is set for values evaluated where the uri starts with /, inside a prefix or exact location whose name
-	// does
+	// does. A uri that does not start with / can start with a . segment, but joined to the text before it that only
+	// makes a dot segment when the text already is one, so dot segments are judged the same either way.
 	slashURI bool
 }
 
