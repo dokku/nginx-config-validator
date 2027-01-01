@@ -349,7 +349,7 @@ var logPath = rule{
 		ID:            "log-path",
 		Risk:          policy.RiskHigh,
 		DefaultAction: policy.ActionRefuse,
-		Summary:       "access_log and error_log files are inside paths.log",
+		Summary:       "access_log, error_log, pid and lock_file files are inside paths.log",
 		CWE:           "CWE-22",
 		Options: []Option{{Name: "captures", Kind: "enum", Values: []string{"allow", "deny"}, Default: "allow",
 			Summary: "deny refuses regex captures in log paths"}},

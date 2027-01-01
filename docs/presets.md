@@ -1,6 +1,35 @@
 # Presets
 
-Presets are complete policies built in Go, for callers whose directories are only known at run time. They are in the `presets` package.
+Presets are complete policies built in Go. They are in the `presets` package. `standard` and `strict` are also offered by the CLI with `--preset`; the dokku presets take directories only known at run time, so they are only in the SDK.
+
+## standard
+
+`presets.Standard()`, or `--preset standard` in the CLI. It checks paths against the usual nginx directories, resolved through symlinks:
+
+| Setting | Directories |
+|---|---|
+| `paths.serve` | `/usr/share/nginx`, `/var/www` |
+| `paths.read` | `/etc/nginx`, `/etc/ssl`, `/etc/letsencrypt` |
+| `paths.log` | `/var/log/nginx`, `/run`, `/var/run` |
+| `paths.cache` | `/var/cache/nginx`, `/var/lib/nginx` |
+| `paths.include` | `/etc/nginx` |
+
+The path and directive rules refuse, with `serve-path`, `read-path` and `cache-path` in `mode: paths` and `log-path` with `captures: allow`. `include-not-allowed` and `autoindex-not-allowed` are off. `fragment-context` and `module-not-allowed` refuse, with `deny.modules: [perl]`. `unknown-directive` and the gixy-style rules warn. `location-path-charset`, `control-character-in-value` and `value-blocklist` are off. `max_risk` is `high`. `allow.variable_paths` is set, so `try_files $uri $uri/ =404` is judged by `unsafe-path-variable` rather than refused. The stock `nginx.conf` files of Debian and Ubuntu, the nginx image and RHEL are allowed; `pid` and `lock_file` are judged by `log-path`, hence `/run` and `/var/run`. A `load_module` in an included modules directory is refused by `startup-code-directive`.
+
+To change any of it, start a policy file from the preset and pass it with `--policy`:
+
+```shell
+nginx-config-validator presets show standard > policy.yml
+```
+
+## strict
+
+`presets.Strict()`, or `--preset strict` in the CLI. It is `standard` with these changes:
+
+- `autoindex-not-allowed`, `location-path-charset`, `control-character-in-value` and `unknown-directive` refuse.
+- `log-path` uses `captures: deny`.
+- `deny.modules` is `[perl, lua, njs]`.
+- `max_risk` is `low`, so every rule above low risk refuses, including the medium-risk gixy-style rules. The low-risk gixy-style rules still warn.
 
 ## dokku-app
 
@@ -35,6 +64,8 @@ Paths are resolved through symlinks. `serve-path` and `cache-path` use `mode: pa
 | `TLSPorts` | `listen.tls_ports`: the ports every app uses only for TLS, the only ports `listen` may use `ssl` on. It must hold every https and grpcs port |
 | `H2CPorts` | `listen.h2c_ports`: the plain ports every app uses only for HTTP/2, where `listen` may also use `http2`, such as the grpc ports dokku renders `listen PORT http2;` for |
 | `AllowDefaultServer` | Lets `listen` use `default_server` |
+
+The rules ported from dokku are the only ones on in the dokku presets. Every other rule is off in both, since dokku's own checks have nothing like them and turning them on would refuse configs dokku accepts: the controller rules (`location-path-charset`, `control-character-in-value`, `value-blocklist`, `fragment-context`, `unknown-directive`, `module-not-allowed`) and the gixy-style rules. `presets.DokkuPorted` lists the ported rules; any rule added to the catalog later is off in the dokku presets until it is ported or the preset sets it.
 
 ## dokku-openresty-include
 

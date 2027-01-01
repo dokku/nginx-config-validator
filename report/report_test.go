@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/dokku/nginx-config-validator/policy"
+	"github.com/dokku/nginx-config-validator/rules"
 	"github.com/dokku/nginx-config-validator/validator"
 )
 
@@ -191,5 +192,108 @@ func TestGitHubFileKeepsNonASCIIName(t *testing.T) {
 	}
 	if !strings.Contains(b.String(), "file=/etc/nginx/café%2C 日本%3A1.conf,line=2,") {
 		t.Errorf("github output = %q, want the file name with only , and : encoded", b.String())
+	}
+}
+
+// sarifOutput is the part of a SARIF log the tests read
+type sarifOutput struct {
+	Runs []struct {
+		Tool struct {
+			Driver struct {
+				Rules []struct {
+					ID                   string         `json:"id"`
+					HelpURI              string         `json:"helpUri"`
+					DefaultConfiguration map[string]any `json:"defaultConfiguration"`
+					Properties           map[string]any `json:"properties"`
+				} `json:"rules"`
+			} `json:"driver"`
+		} `json:"tool"`
+		OriginalURIBaseIDs map[string]map[string]string `json:"originalUriBaseIds"`
+		Results            []struct {
+			RuleID    string `json:"ruleId"`
+			RuleIndex *int   `json:"ruleIndex"`
+			Locations []struct {
+				PhysicalLocation struct {
+					ArtifactLocation map[string]string `json:"artifactLocation"`
+					Region           map[string]int    `json:"region"`
+				} `json:"physicalLocation"`
+			} `json:"locations"`
+		} `json:"results"`
+	} `json:"runs"`
+}
+
+func writeSARIFFor(t *testing.T, r *validator.Report, opts Options) sarifOutput {
+	t.Helper()
+	var b bytes.Buffer
+	if err := Write(&b, "sarif", r, opts); err != nil {
+		t.Fatal(err)
+	}
+	var decoded sarifOutput
+	if err := json.Unmarshal(b.Bytes(), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Runs) != 1 {
+		t.Fatalf("expected one run: %s", b.String())
+	}
+	return decoded
+}
+
+func TestSARIFRules(t *testing.T) {
+	catalog := rules.Catalog()
+	out := writeSARIFFor(t, sample, Options{Catalog: catalog})
+	run := out.Runs[0]
+	if len(run.Tool.Driver.Rules) != len(catalog)+1 {
+		t.Fatalf("expected every rule in the driver, got %d", len(run.Tool.Driver.Rules))
+	}
+	for i, result := range run.Results {
+		if result.RuleIndex == nil || run.Tool.Driver.Rules[*result.RuleIndex].ID != result.RuleID {
+			t.Errorf("result %d: ruleIndex does not point at %s", i, result.RuleID)
+		}
+	}
+	byID := map[string]int{}
+	for i, rule := range run.Tool.Driver.Rules {
+		byID[rule.ID] = i
+	}
+	serve := run.Tool.Driver.Rules[byID["serve-path"]]
+	if serve.Properties["security-severity"] != "8.0" || serve.DefaultConfiguration["level"] != "error" {
+		t.Errorf("serve-path: unexpected rule entry %+v", serve)
+	}
+	tags, _ := serve.Properties["tags"].([]any)
+	if len(tags) != 2 || tags[0] != "security" || tags[1] != "external/cwe/cwe-22" {
+		t.Errorf("serve-path: unexpected tags %v", tags)
+	}
+	host := run.Tool.Driver.Rules[byID["host-spoofing"]]
+	if host.DefaultConfiguration["level"] != "warning" || host.Properties["security-severity"] != "2.0" {
+		t.Errorf("host-spoofing: unexpected rule entry %+v", host)
+	}
+	charset := run.Tool.Driver.Rules[byID["location-path-charset"]]
+	if charset.DefaultConfiguration["enabled"] != false || charset.DefaultConfiguration["level"] != "none" {
+		t.Errorf("a rule that is off by default should be disabled: %+v", charset)
+	}
+}
+
+func TestSARIFLocations(t *testing.T) {
+	r := &validator.Report{Findings: []validator.Finding{
+		{RuleID: "serve-path", Action: policy.ActionRefuse, File: "/repo/conf/my app.conf", Line: 3},
+		{RuleID: "serve-path", Action: policy.ActionRefuse, File: "/etc/nginx/nginx.conf", Line: 0},
+	}}
+
+	absolute := writeSARIFFor(t, r, Options{}).Runs[0]
+	if got := absolute.Results[0].Locations[0].PhysicalLocation.ArtifactLocation; got["uri"] != "file:///repo/conf/my%20app.conf" || got["uriBaseId"] != "" {
+		t.Errorf("without a base dir the uri should be absolute: %v", got)
+	}
+	if absolute.Results[1].Locations[0].PhysicalLocation.Region != nil {
+		t.Error("a finding without a line should have no region")
+	}
+
+	relative := writeSARIFFor(t, r, Options{BaseDir: "/repo"}).Runs[0]
+	if got := relative.Results[0].Locations[0].PhysicalLocation.ArtifactLocation; got["uri"] != "conf/my%20app.conf" || got["uriBaseId"] != "%SRCROOT%" {
+		t.Errorf("a file under the base dir should be relative: %v", got)
+	}
+	if got := relative.OriginalURIBaseIDs["%SRCROOT%"]["uri"]; got != "file:///repo/" {
+		t.Errorf("the base id should name the base dir, got %q", got)
+	}
+	if got := relative.Results[1].Locations[0].PhysicalLocation.ArtifactLocation; got["uri"] != "file:///etc/nginx/nginx.conf" {
+		t.Errorf("a file outside the base dir should stay absolute: %v", got)
 	}
 }

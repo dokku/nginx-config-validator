@@ -1,7 +1,7 @@
 # Documentation
 
 - [Variables in paths](variables.md): which variables paths may use and how values are judged
-- [Presets](presets.md): the `dokku-app` and `dokku-openresty-include` policies
+- [Presets](presets.md): the `standard`, `strict`, `dokku-app` and `dokku-openresty-include` policies
 - [Custom rules](custom-rules.md): rules written in CEL in the policy
 - [Simulate](simulate.md): which server and location nginx picks for a request
 - [Language server](lsp.md): checking files as they are edited
@@ -34,3 +34,26 @@
 | [inherited-http-directive](rules/inherited-http-directive.md) | high | off |
 | [listen-socket-option](rules/listen-socket-option.md) | high | off |
 | [server-name-not-allowed](rules/server-name-not-allowed.md) | high | refuse |
+| [location-path-charset](rules/location-path-charset.md) | medium | off |
+| [control-character-in-value](rules/control-character-in-value.md) | high | off |
+| [value-blocklist](rules/value-blocklist.md) | low | off |
+| [fragment-context](rules/fragment-context.md) | high | refuse |
+| [unknown-directive](rules/unknown-directive.md) | medium | warn |
+| [module-not-allowed](rules/module-not-allowed.md) | high | refuse |
+
+## gixy-style checks
+
+These report config mistakes rather than policy violations. They warn by default, and refuse only when the policy sets their action to `refuse` or their risk is above `max_risk`. They are written from the descriptions of gixy's checks, and of semgrep's nginx rules where gixy has none, not from their code. They do not always match those checks; each page says where it differs.
+
+| Rule | Risk | Default action |
+|---|---|---|
+| [alias-traversal](rules/alias-traversal.md) | medium | warn |
+| [proxy-pass-variable-host](rules/proxy-pass-variable-host.md) | medium | warn |
+| [proxy-pass-variable-scheme](rules/proxy-pass-variable-scheme.md) | medium | warn |
+| [header-injection](rules/header-injection.md) | medium | warn |
+| [host-spoofing](rules/host-spoofing.md) | low | warn |
+| [add-header-redefinition](rules/add-header-redefinition.md) | low | warn |
+| [unanchored-regex](rules/unanchored-regex.md) | low | warn |
+| [regex-redos](rules/regex-redos.md) | low | warn |
+| [missing-internal](rules/missing-internal.md) | low | warn |
+| [h2c-smuggling](rules/h2c-smuggling.md) | medium | warn |
