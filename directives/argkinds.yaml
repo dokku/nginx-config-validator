@@ -1531,6 +1531,11 @@ redis2_raw_queries:
 redis2_raw_query:
   args: [literal]
   source: redis2/src/ngx_http_redis2_util.c:ngx_http_redis2_set_complex_value_slot
+redis_pass:
+  args: [upstream-url]
+  category: [upstream]
+  outside_tables: true
+  source: ngx_http_redis/ngx_http_redis_module.c:ngx_http_redis_pass
 set_decrypt_session:
   args: [literal, literal]
   source: ndk/src/ndk_set_var.c:ndk_set_var_value

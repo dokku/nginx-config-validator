@@ -160,6 +160,8 @@ var reservedReferenceCases = []reservedCase{
 	{name: "ssl_session_cache declared with an allowed upstream name", context: "http", config: "# app\nssl_session_cache shared:dokku_app_5000:1m;\n", line: 2},
 	{name: "lua_shared_dict declared with an allowed upstream name", context: "http", config: "# app\nlua_shared_dict dokku_app_5000 1m;\n", line: 2},
 	{name: "js_shared_dict_zone declared with an allowed upstream name", context: "http", config: "# app\njs_shared_dict_zone zone=dokku_app_5000:1m;\n", line: 2},
+	{name: "zone declared with an allowed name in another case", context: "http", config: "upstream dokku_APP_5000 {\n  zone dokku_APP_5000 64k;\n  server 127.0.0.1:5000;\n}\n", line: 2},
+	{name: "zone declared with an allowed name outside an upstream", context: "http", config: "# app\nzone dokku_app_5000 64k;\n", line: 2},
 	{name: "stream upstream declared with an allowed name", context: "stream", config: "# app\nupstream dokku_app_5000 { server 127.0.0.1:5000; }\n"},
 }
 
@@ -320,5 +322,67 @@ func TestReservedNameDokkuDefaultTemplate(t *testing.T) {
 	}
 	if len(lines) != 3 {
 		t.Fatalf("expected the proxy_pass, upstream and zone of the default template to be refused when its names are not allowed, got %s", describe(report))
+	}
+}
+
+func TestReservedNameDokkuRoutesTemplate(t *testing.T) {
+	e := newDokkuEnv(t)
+	template, err := os.ReadFile("testdata/dokku-default-routes.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.write(t, "{base}/home/app/tls/server.crt", "crt")
+	e.write(t, "{base}/home/app/tls/server.key", "key")
+	config := strings.ReplaceAll(string(template), "/fixture", "{base}")
+	p := presets.DokkuApp{
+		ConfRoot:         e.confRoot,
+		IncludeDirs:      []string{e.confRoot, e.confD},
+		LogDir:           e.logDir,
+		CacheDirs:        []string{e.cacheDir},
+		ServeDirs:        []string{e.serveDir, e.mountDir},
+		ReservedPrefixes: []string{"dokku_"},
+		ReservedAllowed:  []string{"dokku_app_5000", "dokku_app_web_5000"},
+	}.Policy()
+	report, err := e.check(t, p, "http", config)
+	if err != nil || !report.Allowed {
+		t.Fatalf("expected the template with a route and a grpc server to pass with its names allowed: %v %s", err, describe(report))
+	}
+
+	p.Rules["reserved-name"].Options["allowed"] = []any{"dokku_app_5000"}
+	report, err = e.check(t, p, "http", config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := []int{}
+	for _, f := range report.Findings {
+		if f.RuleID == "reserved-name" {
+			lines = append(lines, f.Line)
+		}
+	}
+	if len(lines) != 2 {
+		t.Fatalf("expected the route's proxy_pass and upstream to be refused when the route name is not allowed, got %s", describe(report))
+	}
+}
+
+func TestRedisPassUnixSocket(t *testing.T) {
+	e := newDokkuEnv(t)
+	for name, p := range map[string]*policy.Policy{
+		"dokku-app":               e.app(true, false),
+		"dokku-openresty-include": include(true, false),
+	} {
+		report, err := e.check(t, p, "http", "server { location / { set $redis_key $uri; redis_pass unix:/var/run/docker.sock; } }\n")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !hasRule(report, "unix-socket-upstream") {
+			t.Errorf("%s: expected redis_pass to a unix socket to be refused: %s", name, describe(report))
+		}
+		report, err = e.check(t, p, "http", "server { location / { set $redis_key $uri; redis_pass 127.0.0.1:6379; } }\n")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if hasRule(report, "unix-socket-upstream") {
+			t.Errorf("%s: expected redis_pass to an address to pass unix-socket-upstream: %s", name, describe(report))
+		}
 	}
 }
