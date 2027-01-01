@@ -12,6 +12,7 @@ import (
 	"github.com/dokku/nginx-config-validator/docs"
 	"github.com/dokku/nginx-config-validator/policy"
 	"github.com/dokku/nginx-config-validator/rules"
+	"github.com/dokku/nginx-config-validator/simulate"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
@@ -49,7 +50,7 @@ func golden(t *testing.T, name string, got string) {
 }
 
 func TestParseOutput(t *testing.T) {
-	config, err := loadConfig(context.Background(), filepath.Join(testdataDir(t), "tree", "nginx.conf"), "")
+	config, err := loadConfig(context.Background(), filepath.Join(testdataDir(t), "tree", "nginx.conf"), "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func TestParseOutput(t *testing.T) {
 }
 
 func TestDumpOutput(t *testing.T) {
-	config, err := loadConfig(context.Background(), filepath.Join(testdataDir(t), "tree", "nginx.conf"), "")
+	config, err := loadConfig(context.Background(), filepath.Join(testdataDir(t), "tree", "nginx.conf"), "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,7 @@ func TestDumpOutput(t *testing.T) {
 
 func TestLoadConfRoot(t *testing.T) {
 	dir := testdataDir(t)
-	config, err := loadConfig(context.Background(), filepath.Join(dir, "tree", "nginx.conf"), filepath.Join(dir, "tree", "conf.d"))
+	config, err := loadConfig(context.Background(), filepath.Join(dir, "tree", "nginx.conf"), filepath.Join(dir, "tree", "conf.d"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +133,7 @@ func TestDumpCommentsCannotAddStatements(t *testing.T) {
 		}
 	}
 
-	config, err := loadConfig(context.Background(), filepath.Join(root, "nginx.conf"), "")
+	config, err := loadConfig(context.Background(), filepath.Join(root, "nginx.conf"), "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,4 +161,16 @@ func TestExplainStripsBackticks(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestSimulateOutput(t *testing.T) {
+	config, err := loadConfig(context.Background(), filepath.Join(testdataDir(t), "tree", "nginx.conf"), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := simulate.Simulate(config, simulate.Request{Host: "app.example.com", URI: "/a/../b%2fc?x=1"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "simulate.golden", renderSimulate(result))
 }

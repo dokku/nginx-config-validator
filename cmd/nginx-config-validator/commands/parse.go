@@ -101,7 +101,7 @@ func (c *ParseCommand) Run(args []string) int {
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		config, err := loadConfig(ctx, arguments["file"].StringValue(), c.confRoot)
+		config, err := loadConfig(ctx, arguments["file"].StringValue(), c.confRoot, "")
 		if err != nil {
 			return err
 		}

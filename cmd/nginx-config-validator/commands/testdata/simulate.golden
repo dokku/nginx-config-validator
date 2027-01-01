@@ -1,0 +1,5 @@
+uri: "/b/c"
+args: "x=1"
+server: "TESTDATA/tree/conf.d/app.conf" line 1 (exact match)
+location: "location /" at "TESTDATA/tree/conf.d/app.conf" line 4
+path: "/srv/app/b/c"
