@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	nginxconfig "github.com/dokku/nginx-config-parser"
+	"github.com/dokku/nginx-config-validator/custom"
 	"github.com/dokku/nginx-config-validator/paths"
 	"github.com/dokku/nginx-config-validator/policy"
 	"github.com/dokku/nginx-config-validator/rules"
@@ -21,6 +22,10 @@ type Limits struct {
 	MaxBytes        int64
 	MaxIncludeDepth int
 }
+
+// contextCheckInterval is how many statements a rule sees between checks of the context, so a cancelled or timed out
+// check stops during a rule rather than after it
+const contextCheckInterval = 256
 
 // DefaultLimits are the limits Check uses
 var DefaultLimits = Limits{MaxFiles: 1000, MaxBytes: 16 << 20, MaxIncludeDepth: 10}
@@ -58,13 +63,17 @@ type Report struct {
 	Findings []Finding `json:"findings"`
 }
 
-// LoadPolicy reads a policy and validates it, including its rule settings against the built-in rules
+// LoadPolicy reads a policy and validates it, including its rule settings against the built-in rules, and compiles
+// its custom rules
 func LoadPolicy(r io.Reader) (*policy.Policy, error) {
 	p, err := policy.Load(r)
 	if err != nil {
 		return nil, err
 	}
 	if err := rules.ValidatePolicy(p, rules.Catalog()); err != nil {
+		return nil, err
+	}
+	if _, err := custom.Compile(p.CustomRules); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -76,7 +85,7 @@ func Check(ctx context.Context, in Input, p *policy.Policy) (*Report, error) {
 	return CheckWith(ctx, in, p, rules.Catalog(), DefaultLimits)
 }
 
-// CheckWith is Check with a given set of rules and limits
+// CheckWith is Check with a given set of rules and limits. The policy's custom rules run after the given rules.
 func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.Rule, limits Limits) (*Report, error) {
 	if p == nil {
 		return nil, errors.New("no policy")
@@ -85,6 +94,10 @@ func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.
 		return nil, err
 	}
 	if err := rules.ValidatePolicy(p, catalog); err != nil {
+		return nil, err
+	}
+	customRules, err := custom.Compile(p.CustomRules)
+	if err != nil {
 		return nil, err
 	}
 	if err := validateInput(in); err != nil {
@@ -100,7 +113,7 @@ func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.
 
 	active := []rules.Rule{}
 	actions := map[string]policy.Action{}
-	for _, rule := range catalog {
+	for _, rule := range append(append([]rules.Rule{}, catalog...), customRules...) {
 		action := rules.EffectiveAction(rule.Meta(), p)
 		if action == policy.ActionOff {
 			continue
@@ -134,12 +147,31 @@ func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.
 		}
 		c.Use(rule, actions[rule.Meta().ID])
 		subscribed := subscriptions(rule.Meta())
+		seen := 0
 		config.Walk(func(n *rules.Node) {
+			if c.Err() != nil {
+				return
+			}
+			seen++
+			if seen%contextCheckInterval == 0 {
+				if err := ctx.Err(); err != nil {
+					c.Fail(err)
+					return
+				}
+			}
 			if subscribed == nil || subscribed[n.Name()] {
 				rule.Statement(c, n)
 			}
 		})
-		rule.Finish(c)
+		if c.Err() == nil {
+			rule.Finish(c)
+		}
+		if err := c.Err(); err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 
 	findings := c.Findings()

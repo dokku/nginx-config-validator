@@ -2,6 +2,7 @@ package validator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -212,5 +213,31 @@ func TestCheckOffRulesDoNotRun(t *testing.T) {
 func TestLoadPolicyRefusesUnknownRules(t *testing.T) {
 	if _, err := LoadPolicy(strings.NewReader("version: 1\nrules:\n  no-such-rule: {action: off}\n")); err == nil {
 		t.Error("expected an unknown rule to be refused")
+	}
+}
+
+// cancelRule cancels the check's context on the first statement it sees
+type cancelRule struct {
+	cancel context.CancelFunc
+}
+
+func (r cancelRule) Meta() rules.Meta {
+	return rules.Meta{ID: "cancel", Risk: policy.RiskLow, DefaultAction: policy.ActionWarn, Summary: "cancels the check"}
+}
+
+func (r cancelRule) Statement(c *rules.Context, n *rules.Node) {
+	r.cancel()
+}
+
+func (r cancelRule) Finish(c *rules.Context) {}
+
+func TestCheckStopsDuringARule(t *testing.T) {
+	root := writeFiles(t, map[string]string{"app.conf": strings.Repeat("server_tokens on;\n", 1000)})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	in := Input{FS: os.DirFS("/"), Entry: filepath.Join(root, "app.conf"), Context: "server", ConfRoot: root}
+	_, err := CheckWith(ctx, in, &policy.Policy{Version: 1}, []rules.Rule{cancelRule{cancel: cancel}}, DefaultLimits)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("CheckWith error = %v, want context.Canceled", err)
 	}
 }

@@ -45,7 +45,7 @@ func Write(w io.Writer, format string, r *validator.Report, opts Options) error 
 // writeText writes one line per finding, then a summary unless quiet
 func writeText(w io.Writer, r *validator.Report, quiet bool) error {
 	for _, f := range r.Findings {
-		if _, err := fmt.Fprintf(w, "%s:%d: %s: %s [%s, risk %s]\n", f.File, f.Line, f.Action, f.Message, f.RuleID, f.Risk); err != nil {
+		if _, err := fmt.Fprintf(w, "%s:%d: %s: %s [%s, risk %s]\n", escapeText(f.File), f.Line, escapeText(string(f.Action)), escapeText(f.Message), escapeText(f.RuleID), escapeText(string(f.Risk))); err != nil {
 			return err
 		}
 	}
@@ -58,6 +58,20 @@ func writeText(w io.Writer, r *validator.Report, quiet bool) error {
 	}
 	_, err := fmt.Fprintf(w, "%s (%d findings)\n", summary, len(r.Findings))
 	return err
+}
+
+// escapeText escapes control characters, so a value from a config or policy cannot start a new line of text output
+// or send terminal escape sequences
+func escapeText(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			fmt.Fprintf(&b, `\x%02x`, r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // writeJSON writes the report as JSON

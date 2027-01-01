@@ -108,6 +108,18 @@ rules:
     captures: deny
 ```
 
+Policy authors can add their own rules in CEL under `custom_rules`, each with an expression that sees one statement at a time: see [custom rules](docs/custom-rules.md).
+
+```yaml
+custom_rules:
+  - id: custom-no-server-tokens-on
+    risk: low
+    action: warn
+    directives: [server_tokens]
+    message: server_tokens should be off
+    expr: args[0] == "on"
+```
+
 ## Rules
 
 The rules are listed in [the docs](docs/README.md), each with its own page. They read every argument by what nginx does with it, a file path, a request uri, a regex that sets captures and so on, rather than by how it looks, and they judge variables in paths by what each can hold, worked out from nginx's source and the rest of the config: see [variables in paths](docs/variables.md).

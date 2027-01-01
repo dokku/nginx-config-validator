@@ -31,6 +31,20 @@ func TestText(t *testing.T) {
 	}
 }
 
+func TestTextEscapesControlCharacters(t *testing.T) {
+	forged := &validator.Report{Allowed: false, Findings: []validator.Finding{
+		{RuleID: "custom-x", Risk: policy.RiskLow, Action: policy.ActionRefuse, Message: "bad\nallowed (0 findings)\x1b[2K", File: "/a\nb.conf", Line: 1},
+	}}
+	var b bytes.Buffer
+	if err := Write(&b, "text", forged, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	want := "/a\\x0ab.conf:1: refuse: bad\\x0aallowed (0 findings)\\x1b[2K [custom-x, risk low]\nrefused (1 findings)\n"
+	if b.String() != want {
+		t.Errorf("got %q, want %q", b.String(), want)
+	}
+}
+
 func TestTextQuiet(t *testing.T) {
 	var b bytes.Buffer
 	if err := Write(&b, "text", &validator.Report{Allowed: true}, Options{Quiet: true}); err != nil {

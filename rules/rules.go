@@ -42,10 +42,15 @@ type Meta struct {
 	Subscribes []string
 	CWE        string
 	Options    []Option
+	// Docs is the docs page when it is not DocsBaseURL + ID, as for custom rules
+	Docs string
 }
 
 // DocsURL returns the rule's docs page
 func (m Meta) DocsURL() string {
+	if m.Docs != "" {
+		return m.Docs
+	}
 	return DocsBaseURL + m.ID + ".md"
 }
 
@@ -179,6 +184,7 @@ type Context struct {
 	rule     Rule
 	action   policy.Action
 	findings []Finding
+	err      error
 }
 
 // NewContext returns a context for one check
@@ -213,6 +219,18 @@ func (c *Context) ReportAt(file string, line int, format string, args ...any) {
 		Line:    line,
 		DocsURL: meta.DocsURL(),
 	})
+}
+
+// Fail stops the check with an error, which callers treat as not allowed. The first error is kept.
+func (c *Context) Fail(err error) {
+	if c.err == nil {
+		c.err = err
+	}
+}
+
+// Err returns the error a rule stopped the check with, or nil
+func (c *Context) Err() error {
+	return c.err
 }
 
 // Option returns a rule option from the policy, or the option's default

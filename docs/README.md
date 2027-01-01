@@ -2,6 +2,7 @@
 
 - [Variables in paths](variables.md): which variables paths may use and how values are judged
 - [Presets](presets.md): the `dokku-app` and `dokku-openresty-include` policies
+- [Custom rules](custom-rules.md): rules written in CEL in the policy
 
 ## Rules
 
