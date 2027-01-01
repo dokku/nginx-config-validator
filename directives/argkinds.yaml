@@ -1404,7 +1404,7 @@ echo_end:
 # unsure: the first argument is a uri split at ? by ngx_http_parse_unsafe_uri, or an @name passed to
 # ngx_http_named_location; no picker chooses between the two, so @name values are checked as uri-split
 echo_exec:
-  pick: named-or
+  pick: echo-exec
   args: [uri-split, literal]
   source: echo/src/ngx_http_echo_subrequest.c:ngx_http_echo_exec_exec
 echo_flush:
@@ -1414,9 +1414,11 @@ echo_foreach_split:
   rest: literal
   source: echo/src/ngx_http_echo_foreach.c:ngx_http_echo_exec_echo_foreach_split
 echo_location:
+  pick: echo-args
   args: [uri-split, literal]
   source: echo/src/ngx_http_echo_location.c:ngx_http_echo_exec_echo_location
 echo_location_async:
+  pick: echo-args
   args: [uri-split, literal]
   source: echo/src/ngx_http_echo_location.c:ngx_http_echo_exec_echo_location_async
 echo_read_request_body:
@@ -1428,9 +1430,8 @@ echo_reset_timer:
 echo_sleep:
   args: [literal]
   source: echo/src/ngx_http_echo_sleep.c:ngx_http_echo_exec_echo_sleep
-# unsure: after the method and uri come -q <query>, -b <body> and -f <file> option pairs; the file after -f is opened
-# per request with ngx_open_cached_file, and the schema cannot key a kind on the preceding flag, so every option
-# argument is file-path (refuses -q and -b values outside the allowed directories)
+# after echo drops its own leading options, a method and a uri, then -q <query>, -b <body> and -f <file> option pairs;
+# the file after -f is opened per request with ngx_open_cached_file
 echo_subrequest:
   pick: echo-flags
   category: [read-file]
