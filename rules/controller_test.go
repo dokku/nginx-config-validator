@@ -1,6 +1,7 @@
 package rules_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/dokku/nginx-config-validator/policy"
@@ -116,5 +117,23 @@ func TestModuleTheDistroLacksIsReportedOnce(t *testing.T) {
 	}
 	if len(got) != 1 || got[0] != "module-unavailable" {
 		t.Errorf("a module the distro lacks should be reported once, by module-unavailable, got %v", got)
+	}
+}
+
+func TestFindingMessagesEscapeInvisibleCharacters(t *testing.T) {
+	for name, tc := range map[string]struct{ directive, shown string }{
+		"zero width joiner":     {"x\u200dy", "x\\u{200D}y"},
+		"zero width non-joiner": {"x\u200cy", "x\\u{200C}y"},
+		"variation selector":    {"x\ufe0fy", "x\\u{FE0F}y"},
+		"bidi mark":             {"x\u200ey", "x\\u{200E}y"},
+	} {
+		report, _ := checkConfig(t, isolated("unknown-directive"), "http", tc.directive+" 1;\n", nil)
+		if len(report.Findings) != 1 {
+			t.Fatalf("%s: got %d findings, want 1", name, len(report.Findings))
+		}
+		message := report.Findings[0].Message
+		if !strings.Contains(message, "the "+tc.shown+" directive") || strings.Contains(message, tc.directive) {
+			t.Errorf("%s: message %q should show the directive as %s", name, message, tc.shown)
+		}
 	}
 }

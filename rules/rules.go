@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	nginxconfig "github.com/dokku/nginx-config-parser"
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 	"github.com/dokku/nginx-config-validator/paths"
 	"github.com/dokku/nginx-config-validator/policy"
 )
@@ -322,7 +323,9 @@ func (c *Context) Report(n *Node, format string, args ...any) {
 	c.ReportAt(file, line, format, args...)
 }
 
-// ReportAt records a finding for the current rule at a file and line
+// ReportAt records a finding for the current rule at a file and line. Characters that print as nothing or change how
+// text prints, such as joiners, variation selectors, bidi controls and control characters, are escaped in the message
+// (textescape.Message), so a value holding them does not look like one without them
 func (c *Context) ReportAt(file string, line int, format string, args ...any) {
 	if c.includePattern != "" {
 		key := fmt.Sprintf("%s\x00%s\x00%d\x00%s", c.rule.Meta().ID, file, line, c.includePattern)
@@ -348,7 +351,7 @@ func (c *Context) ReportAt(file string, line int, format string, args ...any) {
 		RuleID:  meta.ID,
 		Risk:    meta.Risk,
 		Action:  c.action,
-		Message: fmt.Sprintf(format, args...),
+		Message: textescape.Message(fmt.Sprintf(format, args...)),
 		File:    file,
 		Line:    line,
 		DocsURL: meta.DocsURL(),
