@@ -154,10 +154,13 @@ func TestValidatePolicyRuntimeDirs(t *testing.T) {
 		dirs []any
 		ok   bool
 	}{
-		"absolute": {[]any{"/run", "/var/run"}, true},
-		"relative": {[]any{"run"}, false},
-		"empty":    {[]any{""}, false},
-		"number":   {[]any{1}, false},
+		"absolute":          {[]any{"/run", "/var/run"}, true},
+		"relative":          {[]any{"run"}, false},
+		"empty":             {[]any{""}, false},
+		"number":            {[]any{1}, false},
+		"root":              {[]any{"/run", "/"}, false},
+		"root with dots":    {[]any{"/./"}, false},
+		"root with slashes": {[]any{"//"}, false},
 	} {
 		p := &policy.Policy{Version: 1, Rules: map[string]policy.RuleConfig{"serve-path": {Options: map[string]any{"runtime-dirs": tc.dirs}}}}
 		if err := ValidatePolicy(p, Catalog()); (err == nil) != tc.ok {

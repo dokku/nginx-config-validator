@@ -138,9 +138,17 @@ func (c *Context) Analysis() *analysis.Analysis {
 // included files' included, are all ones nginx allows at main level. Anything else is treated as a fragment, whatever
 // context it was declared with, since nginx refuses a server or location at main level.
 func wholeConfig(c *Context) bool {
-	if len(c.Config.Root) > 0 {
-		return false
+	if whole, ok := c.Data["whole-config"].(bool); ok {
+		return whole
 	}
+	whole := len(c.Config.Root) == 0 && wholeConfigNodes(c)
+	c.Data["whole-config"] = whole
+	return whole
+}
+
+// wholeConfigNodes returns whether the top-level statements of a check, included files' included, are all ones nginx
+// allows at main level
+func wholeConfigNodes(c *Context) bool {
 	whole := true
 	var check func(nodes []*Node)
 	check = func(nodes []*Node) {
@@ -210,6 +218,8 @@ func (c *Context) contained(parts []analysis.Part, rule containment) (bool, stri
 	switch {
 	case anchor.Problem != "":
 		return false, anchor.Problem
+	case anchor.Root && rule.root && usesDefaultRoot(c, rule.node):
+		return false, "it starts with $" + parts[0].Var + ", which holds nginx's default root html here, a relative path, since no root or alias is set for it"
 	case anchor.Root && rule.root:
 		return true, ""
 	case anchor.Root:

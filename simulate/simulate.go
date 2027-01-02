@@ -109,6 +109,12 @@ type state struct {
 	result   *Result
 	captures []string
 	server   *server
+
+	// loc is the location that handles the request, or the server's own level when none matched, once it is known
+	loc *location
+
+	// inRoot is set while the root or alias is filled in, so a root that refers to itself is not filled again
+	inRoot bool
 }
 
 // MaxRequestLine is the longest request line, with its CRLF, that nginx accepts with the default
@@ -232,6 +238,7 @@ func (s *state) run(address netip.Addr) (*Result, error) {
 		return s.result, nil
 	}
 
+	s.loc = loc
 	s.result.Path = s.requestFilename(loc)
 	if len(loc.tryFiles) > 0 {
 		s.result.TryFiles = s.tryFilesPath(loc, loc.tryFiles[0])
@@ -450,7 +457,8 @@ func effectiveRoot(loc *location) *location {
 }
 
 // rootPart returns the root or alias path a location uses, with variables filled and relative paths resolved
-// against the prefix, and how much of the uri the alias replaces (-1 for a regex location's alias)
+// against the prefix, and how much of the uri the alias replaces (-1 for a regex location's alias). Without a root or
+// alias at any level, it is html under the prefix, nginx's compiled-in default root
 func (s *state) rootPart(loc *location) (string, int) {
 	from := effectiveRoot(loc)
 	if from == nil {
@@ -458,7 +466,9 @@ func (s *state) rootPart(loc *location) (string, int) {
 	}
 	value := from.root
 	if strings.Contains(value, "$") {
+		s.inRoot = true
 		value = s.fill(value)
+		s.inRoot = false
 	}
 	if !strings.HasPrefix(value, "/") {
 		value = s.model.prefix + value
@@ -519,6 +529,15 @@ func (s *state) variable(name string) (string, bool) {
 		return "", true
 	}
 	switch name {
+	case "document_root", "request_filename":
+		if s.loc == nil || s.inRoot {
+			return "", false
+		}
+		if name == "request_filename" {
+			return s.requestFilename(s.loc), true
+		}
+		root, _ := s.rootPart(s.loc)
+		return root, true
 	case "uri", "document_uri":
 		return s.result.URI, true
 	case "args", "query_string":

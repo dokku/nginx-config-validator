@@ -149,7 +149,7 @@ func TestAnalysisIsCompleteAfterLoading(t *testing.T) {
 
 func TestCapturesInFragments(t *testing.T) {
 	e := newDokkuEnv(t)
-	config := "server { location ~ ^/a/([a-z]+)$ { root {mount}/$1; } }"
+	config := "server { location / { return 404; } location ~ ^/a/([a-z]+)$ { root {mount}/$1; } }"
 
 	p := e.app(true, false)
 	p.Allow.FragmentCaptures = false

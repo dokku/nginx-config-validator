@@ -122,7 +122,9 @@ func fsPath(value string) string {
 }
 
 // Within returns whether a path lies inside one of the directories. When strict is false the directory itself also
-// counts. Both the path and the directories are resolved in the checker's mode.
+// counts. Both the path and the directories are resolved in the checker's mode. A directory written as / holds every
+// path, but one that only resolves to /, such as a symlink to /, is skipped, since a policy entry like that would allow
+// files anywhere without saying so.
 func (c Checker) Within(value string, dirs []string, strict bool) (bool, error) {
 	resolved, err := c.Resolve(value)
 	if err != nil {
@@ -136,6 +138,9 @@ func (c Checker) Within(value string, dirs []string, strict bool) (bool, error) 
 		root, err := c.Resolve(dir)
 		if err != nil {
 			return false, err
+		}
+		if root == "/" && path.Clean(dir) != "/" {
+			continue
 		}
 		if contains(root, resolved, strict) {
 			return true, nil

@@ -395,3 +395,30 @@ func TestUpperCaseUnixListenIsIgnored(t *testing.T) {
 		t.Errorf("server = line %d, want the server on line 6", result.Server.Line)
 	}
 }
+
+func TestRootVariablesUseTheDefaultRoot(t *testing.T) {
+	config := loadText(t, "http {\n  server {\n    listen 80;\n    location /a/ {\n      try_files $document_root$uri $request_filename =404;\n    }\n    location /b/ {\n      root /srv/b;\n      try_files $document_root$uri =404;\n    }\n  }\n}\n")
+	for uri, want := range map[string]string{
+		"/a/x": "/etc/nginx/html/etc/nginx/html/a/x",
+		"/b/x": "/srv/b/srv/b/b/x",
+	} {
+		result, err := Simulate(config, Request{Port: 80, URI: uri}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.TryFiles != want || len(result.Unfilled) > 0 {
+			t.Errorf("%s: try_files = %q, unfilled %v, want %q", uri, result.TryFiles, result.Unfilled, want)
+		}
+	}
+}
+
+func TestRequestFilenameUsesTheDefaultRoot(t *testing.T) {
+	config := loadText(t, "http {\n  server {\n    listen 80;\n    location /a/ {\n      try_files $request_filename =404;\n    }\n  }\n}\n")
+	result, err := Simulate(config, Request{Port: 80, URI: "/a/x"}, "/usr/share/nginx/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Path != "/usr/share/nginx/html/a/x" || result.TryFiles != "/usr/share/nginx/html/usr/share/nginx/html/a/x" || len(result.Unfilled) > 0 {
+		t.Errorf("path %q, try_files %q, unfilled %v", result.Path, result.TryFiles, result.Unfilled)
+	}
+}

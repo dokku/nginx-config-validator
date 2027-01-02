@@ -107,7 +107,7 @@ With `paths.check: resolve`, the default, symlinks are followed through the file
 
 ## Policy
 
-A policy is a YAML or JSON file with `version: 1`. Unknown keys are errors, and every directory must be absolute.
+A policy is a YAML or JSON file with `version: 1`. Unknown keys are errors, and every directory must be absolute. A `paths` entry may not be the root directory, such as `/` or `//`, which would allow files anywhere, and an entry that resolves to it, such as a symlink to `/`, allows nothing. Entries are resolved when the check runs, so an entry that later becomes a symlink, or a directory under it that does, widens what nginx serves without the check seeing it.
 
 ```yaml
 version: 1
