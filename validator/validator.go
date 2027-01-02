@@ -490,7 +490,7 @@ func (l *loader) load(file string, pattern string, parent *rules.Node, captureOn
 		return nil, fmt.Errorf("the config may hold more than %d tokens, reached in %s", l.limits.MaxTokens, file)
 	}
 	remaining := max(l.limits.MaxStatements-l.statements, 1)
-	options := nginxconfig.ParseOptions{MaxDepth: l.limits.MaxBlockDepth, MaxStatements: remaining, MaxStatementTokens: l.limits.MaxStatementTokens}
+	options := nginxconfig.ParseOptions{MaxDepth: l.limits.MaxBlockDepth, MaxStatements: remaining, MaxStatementTokens: l.limits.MaxStatementTokens, ReadBufferSize: nginxconfig.NginxReadBufferSize}
 	statements, err := nginxconfig.ParseWithOptions(data, file, options)
 	if errors.Is(err, nginxconfig.ErrTooManyStatements) || err == nil && l.statements+len(statements) > l.limits.MaxStatements {
 		return nil, fmt.Errorf("the config has more than %d statements, reached in %s", l.limits.MaxStatements, file)

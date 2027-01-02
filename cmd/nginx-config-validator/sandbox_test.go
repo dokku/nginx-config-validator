@@ -203,23 +203,30 @@ func TestSandboxWithDocker(t *testing.T) {
 	servePolicy := writeFile(t, dir, "serve.yml", "version: 1\npaths:\n  check: lexical\n  serve: ["+serve+"]\n")
 	standard := writeFile(t, dir, "standard.conf", "server {\n  listen 80;\n  access_log /var/log/nginx/app-access.log;\n  error_log /var/log/nginx/app-error.log;\n}\n")
 	runLog := writeFile(t, dir, "run-log.conf", "server {\n  listen 80;\n  access_log /var/log/nginx/app-access.log;\n  error_log /var/run/app-error.log;\n}\n")
+	longParameter := writeFile(t, dir, "long-parameter.conf", "server {\n  listen 80;\n  add_header X-Long "+strings.Repeat("a", 3000)+";\n}\n")
+	fullBuffer := writeFile(t, dir, "full-buffer.conf", "server {\n  listen 80;\n  add_header X-Long "+strings.Repeat("a", 4096)+";\n}\n")
+	scripting := writeFile(t, dir, "scripting.yml", "version: 1\nallow:\n  scripting: true\n")
+	luaString := writeFile(t, dir, "lua-string.conf", "server {\n  listen 80;\n  location / {\n    content_by_lua_block {\n      local s = \""+strings.Repeat("a", 3000)+"\"\n      ngx.say(#s)\n    }\n  }\n}\n")
 	logs := writeFile(t, dir, "logs.conf", "server {\n  listen 80;\n  access_log /var/log/nginx/app-access.log;\n  error_log /var/log/app/app-error.log;\n}\n")
 
 	cases := map[string]struct {
 		args []string
 		want int
 	}{
-		"listen 80 and a certificate":      {[]string{"check", "--policy", paths, "--sandbox-test", tls}, 0},
-		"nginx refuses":                    {[]string{"check", "--policy", paths, "--context", "http", "--sandbox-test", invalid}, 1},
-		"policy refuses":                   {[]string{"check", "--policy", refuses, "--context", "http", "--sandbox-test", refused}, 1},
-		"missing image":                    {[]string{"check", "--policy", paths, "--context", "http", "--sandbox-test", "--image", "nginx-config-validator/missing:none", logs}, 3},
-		"location fragment with includes":  {[]string{"check", "--policy", paths, "--context", "location", "--conf-root", dir, "--sandbox-test", "--network", "none", fragment}, 0},
-		"log directories are writable":     {[]string{"check", "--policy", paths, "--context", "http", "--sandbox-test", logs}, 0},
-		"standard preset":                  {[]string{"check", "--preset", "standard", "--context", "http", "--sandbox-test", "--network", "none", standard}, 0},
-		"standard preset refuses run logs": {[]string{"check", "--preset", "standard", "--context", "http", "--sandbox-test", "--network", "none", runLog}, 1},
-		"openresty":                        {[]string{"check", "--policy", paths, "--context", "http", "--sandbox-test", "--image", "openresty/openresty:alpine", logs}, 0},
-		"fragment that listens":            {[]string{"check", "--policy", paths, "--context", "server", "--sandbox-test", listens}, 0},
-		"conf root in a serve directory":   {[]string{"check", "--policy", servePolicy, "--context", "http", "--sandbox-test", served}, 0},
+		"listen 80 and a certificate":       {[]string{"check", "--policy", paths, "--sandbox-test", tls}, 0},
+		"nginx refuses":                     {[]string{"check", "--policy", paths, "--context", "http", "--sandbox-test", invalid}, 1},
+		"policy refuses":                    {[]string{"check", "--policy", refuses, "--context", "http", "--sandbox-test", refused}, 1},
+		"missing image":                     {[]string{"check", "--policy", paths, "--context", "http", "--sandbox-test", "--image", "nginx-config-validator/missing:none", logs}, 3},
+		"location fragment with includes":   {[]string{"check", "--policy", paths, "--context", "location", "--conf-root", dir, "--sandbox-test", "--network", "none", fragment}, 0},
+		"log directories are writable":      {[]string{"check", "--policy", paths, "--context", "http", "--sandbox-test", logs}, 0},
+		"standard preset":                   {[]string{"check", "--preset", "standard", "--context", "http", "--sandbox-test", "--network", "none", standard}, 0},
+		"standard preset refuses run logs":  {[]string{"check", "--preset", "standard", "--context", "http", "--sandbox-test", "--network", "none", runLog}, 1},
+		"a parameter nginx reads":           {[]string{"check", "--policy", paths, "--context", "http", "--sandbox-test", "--network", "none", longParameter}, 0},
+		"a parameter that fills the buffer": {[]string{"check", "--policy", paths, "--context", "http", "--sandbox-test", "--network", "none", fullBuffer}, 3},
+		"a long lua string":                 {[]string{"check", "--policy", scripting, "--context", "http", "--sandbox-test", "--network", "none", "--image", "openresty/openresty:alpine", luaString}, 0},
+		"openresty":                         {[]string{"check", "--policy", paths, "--context", "http", "--sandbox-test", "--image", "openresty/openresty:alpine", logs}, 0},
+		"fragment that listens":             {[]string{"check", "--policy", paths, "--context", "server", "--sandbox-test", listens}, 0},
+		"conf root in a serve directory":    {[]string{"check", "--policy", servePolicy, "--context", "http", "--sandbox-test", served}, 0},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

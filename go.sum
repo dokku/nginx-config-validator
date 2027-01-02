@@ -23,8 +23,8 @@ github.com/bgentry/speakeasy v0.2.0/go.mod h1:+zsyZBPWlz7T6j88CTgSN5bM796AkVf0kB
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
-github.com/dokku/nginx-config-parser v0.4.0 h1:q3OEVyqiwMgIFCSos73/Qp8BIIhxvvXNrkTDByd2fYI=
-github.com/dokku/nginx-config-parser v0.4.0/go.mod h1:W3+hmErGlEeAUFCNkLjiTIdeON8y7X7keR5+4y7DOko=
+github.com/dokku/nginx-config-parser v0.5.0 h1:eV5LQ/3c67l/d+IlQRHkDcwOie+5EU+dsk/7nKOPg34=
+github.com/dokku/nginx-config-parser v0.5.0/go.mod h1:W3+hmErGlEeAUFCNkLjiTIdeON8y7X7keR5+4y7DOko=
 github.com/fatih/color v1.7.0/go.mod h1:Zm6kSWBoL9eyXnKyktHP6abPY2pDugNf5KwzbycvMj4=
 github.com/fatih/color v1.19.0 h1:Zp3PiM21/9Ld6FzSKyL5c/BULoe/ONr9KlbYVOfG8+w=
 github.com/fatih/color v1.19.0/go.mod h1:zNk67I0ZUT1bEGsSGyCZYZNrHuTkJJB+r6Q9VuMi0LE=

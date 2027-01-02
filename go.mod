@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	cel.dev/cel-go v0.33.5
-	github.com/dokku/nginx-config-parser v0.4.0
+	github.com/dokku/nginx-config-parser v0.5.0
 	github.com/josegonzalez/cli-skeleton v0.27.2
 	github.com/mitchellh/cli v1.1.5
 	github.com/posener/complete v1.2.3

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"regexp/syntax"
+	"strconv"
 	"strings"
 )
 
@@ -33,14 +34,15 @@ func RegexGroups(pattern string, caseless bool) (groups map[int]Group, ok bool) 
 
 	groups = map[int]Group{}
 	syntaxProblem := allowlistProblem(pattern, parsed, false)
+	quoted := strconv.Quote(pattern)
 	regexFacts(parsed, func(node *syntax.Regexp, group facts) {
 		query := group.query
 		if syntaxProblem != "" {
-			groups[node.Cap] = Group{Query: query, Reason: fmt.Sprintf("the regex %q %s", pattern, syntaxProblem)}
+			groups[node.Cap] = Group{Query: query, Reason: fmt.Sprintf("the regex %s %s", quoted, syntaxProblem)}
 			return
 		}
 		if reason := group.segmentProblem(); reason != "" {
-			groups[node.Cap] = Group{Query: query, Reason: fmt.Sprintf("group %d of the regex %q %s", node.Cap, pattern, reason)}
+			groups[node.Cap] = Group{Query: query, Reason: fmt.Sprintf("group %d of the regex %s %s", node.Cap, quoted, reason)}
 			return
 		}
 		groups[node.Cap] = Group{Safe: true, Query: query}
