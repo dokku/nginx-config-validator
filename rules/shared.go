@@ -52,7 +52,7 @@ var listenSocketOption = rule{
 			}
 			return
 		}
-		if strings.HasPrefix(args[0], "unix:") {
+		if strings.HasPrefix(strings.ToLower(args[0]), "unix:") {
 			if !c.Policy.Allow.UnixSockets {
 				c.Report(n, "listen %s may not use a unix socket", args[0])
 			}

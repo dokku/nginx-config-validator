@@ -83,6 +83,10 @@ func TestRuntimeFilesInThePresets(t *testing.T) {
 		{"standard lock_file in /var/run", presets.Standard(), "main", "lock_file /var/run/nginx.lock;\n", true},
 		{"standard pid outside the log dirs", presets.Standard(), "main", "pid /usr/share/nginx/nginx.pid;\n", false},
 		{"standard pid with a variable", presets.Standard(), "main", "pid /run/$hostname.pid;\n", false},
+		{"standard pid in the log dir", presets.Standard(), "main", "pid /var/log/nginx/nginx.pid;\n", false},
+		{"standard access_log in /run", presets.Standard(), "http", "access_log /run/access.log;\n", false},
+		{"standard error_log in /var/run", presets.Standard(), "main", "error_log /var/run/error.log;\n", false},
+		{"standard access_log in the log dir", presets.Standard(), "http", "access_log /var/log/nginx/access.log;\n", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			entry := filepath.Join(t.TempDir(), "nginx.conf")

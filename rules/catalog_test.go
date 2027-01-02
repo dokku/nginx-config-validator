@@ -148,3 +148,20 @@ func statement(name string, args ...string) *nginxconfig.Statement {
 	}
 	return &nginxconfig.Statement{Tokens: tokens}
 }
+
+func TestValidatePolicyRuntimeDirs(t *testing.T) {
+	for name, tc := range map[string]struct {
+		dirs []any
+		ok   bool
+	}{
+		"absolute": {[]any{"/run", "/var/run"}, true},
+		"relative": {[]any{"run"}, false},
+		"empty":    {[]any{""}, false},
+		"number":   {[]any{1}, false},
+	} {
+		p := &policy.Policy{Version: 1, Rules: map[string]policy.RuleConfig{"serve-path": {Options: map[string]any{"runtime-dirs": tc.dirs}}}}
+		if err := ValidatePolicy(p, Catalog()); (err == nil) != tc.ok {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
