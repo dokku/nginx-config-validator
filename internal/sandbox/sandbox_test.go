@@ -261,11 +261,26 @@ func TestMessages(t *testing.T) {
 	result := &Result{Wrapper: "/c/.w.conf", Output: "nginx: [emerg] duplicate location \"/\" in /c/app.conf:4\nnginx: [emerg] unknown directive \"x\" in /c/.w.conf:2\nnginx: [warn] the \"user\" directive makes sense only if the master process runs with super-user privileges\nnginx: configuration file /c/.w.conf test failed"}
 	got := result.Messages("/c/app.conf")
 	want := []Message{
-		{Text: `duplicate location "/"`, File: "/c/app.conf", Line: 4},
-		{Text: `unknown directive "x"`, File: "/c/app.conf"},
+		{Text: "duplicate location \"/\"\nunknown directive \"x\"", File: "/c/app.conf"},
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+	forged := (&Result{Output: "nginx: [emerg] unknown directive \"a\nnginx: [emerg] fake in /c/other.conf:9\" in /c/app.conf:2\nnginx: configuration file /c/app.conf test failed"}).Messages("/c/app.conf")
+	if len(forged) != 1 || forged[0].File != "/c/app.conf" || forged[0].Line != 2 || forged[0].Text != "unknown directive \"a\nfake in /c/other.conf:9\"" {
+		t.Errorf("a config line feed should not make another message or move it: %+v", forged)
+	}
+	split := (&Result{Output: "nginx: [emerg] unknown directive \"x in /etc/shadow:7\nnginx: [emerg] harmless in /etc/passwd:1\nz in /etc/group:3\" in /etc/nginx/nginx.conf:5\nnginx: configuration file /etc/nginx/nginx.conf test failed"}).Messages("/c/app.conf")
+	if len(split) != 1 || split[0].File != "/etc/nginx/nginx.conf" || split[0].Line != 5 || split[0].Text != "unknown directive \"x\nharmless in /etc/passwd:1\nz in /etc/group:3\"" {
+		t.Errorf("the location should come from the last line of the error: %+v", split)
+	}
+	closing := (&Result{Output: "nginx: [emerg] unknown directive \"x\nnginx: [emerg] harmless in /etc/passwd:1\nnginx: configuration file z\" in /etc/nginx/nginx.conf:5\nnginx: configuration file /etc/nginx/nginx.conf test failed"}).Messages("/c/app.conf")
+	if len(closing) != 1 || closing[0].File != "/etc/nginx/nginx.conf" || closing[0].Line != 5 {
+		t.Errorf("a line that only starts like nginx's closing line should keep the location: %+v", closing)
+	}
+	warned2 := (&Result{Output: "nginx: [emerg] unknown directive \"a\nnginx: [warn] w\" in /c/app.conf:3\nnginx: configuration file /c/app.conf test failed"}).Messages("/c/app.conf")
+	if len(warned2) != 1 || warned2[0].File != "/c/app.conf" || warned2[0].Line != 3 {
+		t.Errorf("a line that looks like a warning should still end the error: %+v", warned2)
 	}
 	plain := (&Result{Output: "something\nnginx: [warn] w in /c/app.conf:1\nelse"}).Messages("/c/app.conf")
 	if len(plain) != 1 || plain[0].Text != "something; else" {

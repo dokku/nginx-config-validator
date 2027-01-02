@@ -1,6 +1,6 @@
 # sandbox-test
 
-`check --sandbox-test` runs `nginx -t` on a config after the policy allows it. It never runs when the policy refuses the config. When `nginx -t` fails, the check reports a `sandbox-test` finding for each error nginx printed, at the file and line nginx names, and exits 1. Warnings are left out, since `nginx -t` passes a config it only warns about. The SDK does not offer this; only the CLI runs it.
+`check --sandbox-test` runs `nginx -t` on a config after the policy allows it. It never runs when the policy refuses the config. When `nginx -t` fails, the check reports one `sandbox-test` finding holding every error nginx printed, at the file and line the last one names, and exits 1. nginx stops at its first error, but it echoes config text as written, so a line feed in the config can make more lines that look like errors; the finding writes the line feeds between them as `\x0a`. Warnings are left out, since `nginx -t` passes a config it only warns about. The SDK does not offer this; only the CLI runs it.
 
 ```shell
 nginx-config-validator check --preset standard --sandbox-test [--image IMAGE] [--network bridge|none] FILE

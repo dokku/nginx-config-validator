@@ -9,6 +9,7 @@ import (
 
 	"cel.dev/cel-go/cel"
 	"cel.dev/cel-go/interpreter"
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 	"github.com/dokku/nginx-config-validator/policy"
 	"github.com/dokku/nginx-config-validator/rules"
 )
@@ -67,7 +68,11 @@ func Compile(configs []policy.CustomRule) ([]rules.Rule, error) {
 		compiled = append(compiled, &Rule{config: config, program: program})
 	}
 	if len(errs) > 0 {
-		return nil, fmt.Errorf("invalid policy:\n  %s", strings.Join(errs, "\n  "))
+		lines := textescape.Lines{"invalid policy:"}
+		for _, problem := range errs {
+			lines = append(lines, "  "+problem)
+		}
+		return nil, lines
 	}
 	return compiled, nil
 }
@@ -157,17 +162,17 @@ func (r *Rule) Statement(c *rules.Context, n *rules.Node) {
 			c.Fail(fmt.Errorf("custom rule %s went over its cost limit of %d at %s:%d", r.config.ID, CostLimit, n.File, n.Line))
 			return
 		}
-		c.Report(n, "%s: the expression failed on %q: %q (custom rule %s in custom_rules)", r.config.Message, statement, err.Error(), r.config.ID)
+		c.Report(n, "%s: the expression failed on %s: %s (custom rule %s in custom_rules)", r.config.Message, textescape.Quote(statement), textescape.Quote(err.Error()), r.config.ID)
 		return
 	}
 
 	violated, ok := out.Value().(bool)
 	if !ok {
-		c.Report(n, "%s: the expression returned %v on %q, not a bool (custom rule %s in custom_rules)", r.config.Message, out.Value(), statement, r.config.ID)
+		c.Report(n, "%s: the expression returned %v on %s, not a bool (custom rule %s in custom_rules)", r.config.Message, out.Value(), textescape.Quote(statement), r.config.ID)
 		return
 	}
 	if violated {
-		c.Report(n, "%s: %q (custom rule %s in custom_rules)", r.config.Message, statement, r.config.ID)
+		c.Report(n, "%s: %s (custom rule %s in custom_rules)", r.config.Message, textescape.Quote(statement), r.config.ID)
 	}
 }
 

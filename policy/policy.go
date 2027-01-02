@@ -13,6 +13,7 @@ import (
 
 	"github.com/dokku/nginx-config-validator/data"
 	"github.com/dokku/nginx-config-validator/directives"
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 	"github.com/dokku/nginx-config-validator/units"
 	"go.yaml.in/yaml/v3"
 )
@@ -261,6 +262,10 @@ func Load(r io.Reader) (*Policy, error) {
 		if errors.Is(err, io.EOF) {
 			return nil, errors.New("the policy is empty")
 		}
+		var typeErr *yaml.TypeError
+		if errors.As(err, &typeErr) {
+			return nil, invalidPolicy(typeErr.Errors)
+		}
 		return nil, fmt.Errorf("invalid policy: %w", err)
 	}
 	var extra any
@@ -287,7 +292,7 @@ func (p *Policy) Validate() error {
 	}
 
 	if p.MaxRisk != "" && p.MaxRisk.Level() == 0 {
-		add("max_risk must be low, medium, high or critical, got %q", p.MaxRisk)
+		add("max_risk must be low, medium, high or critical, got %s", textescape.Quote(string(p.MaxRisk)))
 	}
 
 	if p.Nginx.Distro != "" && (p.Nginx.Min != "" || p.Nginx.Max != "" || len(p.Nginx.Modules) > 0) {
@@ -295,7 +300,7 @@ func (p *Policy) Validate() error {
 	}
 	if p.Nginx.Distro != "" {
 		if _, ok := data.Bundled().Distro(p.Nginx.Distro); !ok {
-			add("nginx.distro must be one of %s, got %q", strings.Join(data.Bundled().DistroNames(), ", "), p.Nginx.Distro)
+			add("nginx.distro must be one of %s, got %s", strings.Join(data.Bundled().DistroNames(), ", "), textescape.Quote(p.Nginx.Distro))
 		}
 	}
 	for _, field := range []struct{ name, value string }{{"nginx.min", p.Nginx.Min}, {"nginx.max", p.Nginx.Max}} {
@@ -303,7 +308,7 @@ func (p *Policy) Validate() error {
 			continue
 		}
 		if _, err := directives.ParseVersion(field.value); !isVersion(field.value) || err != nil {
-			add("%s must be a version such as 1.24.0 or latest, got %q", field.name, field.value)
+			add("%s must be a version such as 1.24.0 or latest, got %s", field.name, textescape.Quote(field.value))
 		}
 	}
 	if p.Nginx.Min == "latest" {
@@ -320,7 +325,7 @@ func (p *Policy) Validate() error {
 	switch p.Paths.Check {
 	case "", "resolve", "lexical":
 	default:
-		add("paths.check must be resolve or lexical, got %q", p.Paths.Check)
+		add("paths.check must be resolve or lexical, got %s", textescape.Quote(p.Paths.Check))
 	}
 	for _, group := range []struct {
 		name string
@@ -329,9 +334,9 @@ func (p *Policy) Validate() error {
 		for _, dir := range group.dirs {
 			switch {
 			case !strings.HasPrefix(dir, "/"):
-				add("paths.%s entries must be absolute, got %q", group.name, dir)
+				add("paths.%s entries must be absolute, got %s", group.name, textescape.Quote(dir))
 			case RootDir(dir):
-				add("paths.%s entries may not be the root directory, which would allow files anywhere, got %q", group.name, dir)
+				add("paths.%s entries may not be the root directory, which would allow files anywhere, got %s", group.name, textescape.Quote(dir))
 			}
 		}
 	}
@@ -396,7 +401,7 @@ func (p *Policy) Validate() error {
 		}
 		for _, address := range p.Listen.Addresses {
 			if _, err := netip.ParseAddr(address); err != nil {
-				add("listen.addresses entries must be IP addresses, got %q", address)
+				add("listen.addresses entries must be IP addresses, got %s", textescape.Quote(address))
 			}
 		}
 	}
@@ -404,54 +409,54 @@ func (p *Policy) Validate() error {
 	if p.Upstreams != nil {
 		for _, prefix := range p.Upstreams.Allow {
 			if _, err := netip.ParsePrefix(prefix); err != nil {
-				add("upstreams.allow entries must be CIDRs, got %q", prefix)
+				add("upstreams.allow entries must be CIDRs, got %s", textescape.Quote(prefix))
 			}
 		}
 		switch p.Upstreams.Hostnames {
 		case "", "allow", "deny", "list":
 		default:
-			add("upstreams.hostnames must be allow, deny or list, got %q", p.Upstreams.Hostnames)
+			add("upstreams.hostnames must be allow, deny or list, got %s", textescape.Quote(p.Upstreams.Hostnames))
 		}
 		for _, resolver := range p.Upstreams.Resolvers {
 			_, errAddr := netip.ParseAddr(resolver)
 			_, errPrefix := netip.ParsePrefix(resolver)
 			if errAddr != nil && errPrefix != nil {
-				add("upstreams.resolvers entries must be IP addresses or CIDRs, got %q", resolver)
+				add("upstreams.resolvers entries must be IP addresses or CIDRs, got %s", textescape.Quote(resolver))
 			}
 		}
 	}
 
 	if p.TLS != nil {
 		if p.TLS.Min != "" && !isTLSProtocol(p.TLS.Min) {
-			add("tls.min must be one of SSLv3, TLSv1, TLSv1.1, TLSv1.2, TLSv1.3, got %q", p.TLS.Min)
+			add("tls.min must be one of SSLv3, TLSv1, TLSv1.1, TLSv1.2, TLSv1.3, got %s", textescape.Quote(p.TLS.Min))
 		}
 		for _, protocol := range p.TLS.ParentProtocols {
 			if !isTLSProtocol(protocol) {
-				add("tls.parent_protocols entries must be one of SSLv3, TLSv1, TLSv1.1, TLSv1.2, TLSv1.3, got %q", protocol)
+				add("tls.parent_protocols entries must be one of SSLv3, TLSv1, TLSv1.1, TLSv1.2, TLSv1.3, got %s", textescape.Quote(protocol))
 			}
 		}
 	}
 
 	for id, config := range p.Rules {
 		if config.Action != "" && !config.Action.Valid() {
-			add("rules.%s.action must be refuse, warn or off, got %q", id, config.Action)
+			add("rules.%s.action must be refuse, warn or off, got %s", id, textescape.Quote(string(config.Action)))
 		}
 	}
 
 	seen := map[string]bool{}
 	for i, rule := range p.CustomRules {
 		if !strings.HasPrefix(rule.ID, "custom-") {
-			add("custom_rules[%d].id must start with custom-, got %q", i, rule.ID)
+			add("custom_rules[%d].id must start with custom-, got %s", i, textescape.Quote(rule.ID))
 		}
 		if seen[rule.ID] {
-			add("custom_rules[%d].id %q is used twice", i, rule.ID)
+			add("custom_rules[%d].id %s is used twice", i, textescape.Quote(rule.ID))
 		}
 		seen[rule.ID] = true
 		if rule.Risk.Level() == 0 {
-			add("custom_rules[%d].risk must be low, medium, high or critical, got %q", i, rule.Risk)
+			add("custom_rules[%d].risk must be low, medium, high or critical, got %s", i, textescape.Quote(string(rule.Risk)))
 		}
 		if !rule.Action.Valid() {
-			add("custom_rules[%d].action must be refuse, warn or off, got %q", i, rule.Action)
+			add("custom_rules[%d].action must be refuse, warn or off, got %s", i, textescape.Quote(string(rule.Action)))
 		}
 		if rule.Expr == "" {
 			add("custom_rules[%d].expr is required", i)
@@ -462,7 +467,7 @@ func (p *Policy) Validate() error {
 	}
 
 	if len(errs) > 0 {
-		return fmt.Errorf("invalid policy:\n  %s", strings.Join(errs, "\n  "))
+		return invalidPolicy(errs)
 	}
 	return nil
 }
@@ -505,4 +510,13 @@ func isTLSProtocol(value string) bool {
 		}
 	}
 	return false
+}
+
+// invalidPolicy returns an error listing a policy's problems, one per line
+func invalidPolicy(problems []string) error {
+	lines := textescape.Lines{"invalid policy:"}
+	for _, problem := range problems {
+		lines = append(lines, "  "+problem)
+	}
+	return lines
 }

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"regexp/syntax"
+
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 )
 
 // PortableRegex compiles a PCRE regex as nginx uses it into a Go regex that matches the same strings and sets the
@@ -15,20 +17,20 @@ import (
 func PortableRegex(pattern string, caseless bool) (*regexp.Regexp, string) {
 	parsed, err := parseRegex(pattern, caseless)
 	if err != nil {
-		return nil, fmt.Sprintf("the regex %q cannot be parsed", pattern)
+		return nil, fmt.Sprintf("the regex %s cannot be parsed", textescape.Quote(pattern))
 	}
 	if problem := allowlistProblem(pattern, parsed, true); problem != "" {
-		return nil, fmt.Sprintf("the regex %q %s", pattern, problem)
+		return nil, fmt.Sprintf("the regex %s %s", textescape.Quote(pattern), problem)
 	}
 
 	if emptyRepeat(parsed) {
-		return nil, fmt.Sprintf("the regex %q repeats a part that can match the empty string, where Go and PCRE set captures differently", pattern)
+		return nil, fmt.Sprintf("the regex %s repeats a part that can match the empty string, where Go and PCRE set captures differently", textescape.Quote(pattern))
 	}
 
 	parsed = pcreDollar(parsed)
 	compiled, err := regexp.Compile(parsed.String())
 	if err != nil {
-		return nil, fmt.Sprintf("the regex %q cannot be compiled", pattern)
+		return nil, fmt.Sprintf("the regex %s cannot be compiled", textescape.Quote(pattern))
 	}
 	return compiled, ""
 }

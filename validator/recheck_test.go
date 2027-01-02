@@ -3,6 +3,7 @@ package validator
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -282,3 +283,32 @@ type noRealPathsFS struct {
 }
 
 func (noRealPathsFS) ReportsRealPaths() bool { return false }
+
+func TestIncludePatternFindingsReadTwiceAreReportedOnce(t *testing.T) {
+	e := newDokkuEnv(t)
+	e.write(t, "{outside}/extra.conf", "add_header X 1;\n")
+	e.symlink(t, "{outside}/extra.conf", "{confd}/extra.conf")
+	e.write(t, "{confd}/twice.inc", "include {confd}/extra*.conf;\n")
+	configs := map[string]string{
+		"two includes on one line": "server { include {confd}/extra*.conf; include {confd}/extra*.conf; }",
+		"a file included twice":    "server { include {confd}/twice.inc; include {confd}/twice.inc; }",
+	}
+	for name, config := range configs {
+		entry := e.write(t, "{base}/check/nginx.conf", config)
+		p := e.app(true, false)
+		p.Rules["include-path"] = policy.RuleConfig{Action: policy.ActionWarn}
+		report, err := Check(context.Background(), Input{FS: RootFS("/"), Entry: entry, Context: "http", ConfRoot: e.confRoot}, p)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		seen := map[string]int{}
+		for _, f := range report.Findings {
+			seen[fmt.Sprintf("%s:%d %s %s", f.File, f.Line, f.RuleID, f.Message)]++
+		}
+		for finding, count := range seen {
+			if count > 1 {
+				t.Errorf("%s: %q was reported %d times", name, finding, count)
+			}
+		}
+	}
+}

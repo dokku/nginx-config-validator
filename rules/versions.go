@@ -178,7 +178,7 @@ func (r deprecatedDirective) Statement(c *Context, n *Node) {
 			if !ok {
 				continue
 			}
-			subject = fmt.Sprintf("the %s parameter of the %s directive (%q)", d.Parameter, n.Name(), value)
+			subject = fmt.Sprintf("the %s parameter of the %s directive (%s)", d.Parameter, n.Name(), quoted(value))
 		}
 		instead := ""
 		if d.Replacement != "" {

@@ -969,7 +969,7 @@ var serverNameForm = rule{
 		}
 		for _, value := range n.Args() {
 			if problem := serverNameProblem(value); problem != "" {
-				c.Report(n, "server_name %q is not allowed: %s", value, problem)
+				c.Report(n, "server_name %s is not allowed: %s", quoted(value), problem)
 			}
 		}
 	},

@@ -182,7 +182,7 @@ var serverNameNotAllowed = rule{
 			if serverNameAllowed(value, domains) {
 				continue
 			}
-			c.Report(n, "server_name %q is not in domains.allow, and a server that names another server's domain can take its requests", value)
+			c.Report(n, "server_name %s is not in domains.allow, and a server that names another server's domain can take its requests", quoted(value))
 		}
 	},
 }

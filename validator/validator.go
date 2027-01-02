@@ -16,6 +16,8 @@ import (
 	"github.com/dokku/nginx-config-validator/paths"
 	"github.com/dokku/nginx-config-validator/policy"
 	"github.com/dokku/nginx-config-validator/rules"
+
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 )
 
 // Limits bound how much a check reads. A field that is zero or less uses its default, the value DefaultLimits starts
@@ -413,14 +415,14 @@ func validateInput(in Input) error {
 		return errors.New("the filesystem must implement io/fs.StatFS, so that files are checked before they are opened")
 	}
 	if !strings.HasPrefix(in.Entry, "/") {
-		return fmt.Errorf("the entry file %q must be an absolute path", in.Entry)
+		return fmt.Errorf("the entry file %s must be an absolute path", textescape.Quote(in.Entry))
 	}
 	if in.ConfRoot != "" && !strings.HasPrefix(in.ConfRoot, "/") {
-		return fmt.Errorf("the conf root %q must be an absolute path", in.ConfRoot)
+		return fmt.Errorf("the conf root %s must be an absolute path", textescape.Quote(in.ConfRoot))
 	}
 	for _, file := range in.CaptureContext {
 		if !strings.HasPrefix(file, "/") {
-			return fmt.Errorf("the capture context file %q must be an absolute path", file)
+			return fmt.Errorf("the capture context file %s must be an absolute path", textescape.Quote(file))
 		}
 	}
 	for _, context := range Contexts {
@@ -428,7 +430,7 @@ func validateInput(in Input) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("unknown context %q, expected one of %s", in.Context, strings.Join(Contexts, ", "))
+	return fmt.Errorf("unknown context %s, expected one of %s", textescape.Quote(in.Context), strings.Join(Contexts, ", "))
 }
 
 // rootBlocks returns the block path of a fragment's top level

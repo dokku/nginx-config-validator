@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 	"github.com/dokku/nginx-config-validator/rules"
 	"github.com/dokku/nginx-config-validator/validator"
 )
@@ -420,5 +421,24 @@ func TestRequestFilenameUsesTheDefaultRoot(t *testing.T) {
 	}
 	if result.Path != "/usr/share/nginx/html/a/x" || result.TryFiles != "/usr/share/nginx/html/usr/share/nginx/html/a/x" || len(result.Unfilled) > 0 {
 		t.Errorf("path %q, try_files %q, unfilled %v", result.Path, result.TryFiles, result.Unfilled)
+	}
+}
+
+func TestErrorsEscapeConfigTextOnce(t *testing.T) {
+	for in, want := range map[string]string{
+		"\u202e":     `x\u{202E}\\d`,
+		`\\u{202E}`:  `x\\u{202E}\\d`,
+		"\u200d":     `x\u{200D}\\d`,
+		`\" is fine`: `x"" is fine\\d`,
+	} {
+		config := loadText(t, "http {\n  server {\n    listen 80;\n    server_name \"~^x"+in+"\\\\d$\";\n  }\n}\n")
+		_, err := Simulate(config, Request{Host: "b.test", Port: 80, URI: "/x"}, "")
+		var cannot *CannotSimulateError
+		if !errors.As(err, &cannot) {
+			t.Fatalf("%q: want a cannot simulate error, got %v", in, err)
+		}
+		if !strings.Contains(err.Error(), want) || strings.ContainsAny(err.Error(), "\u202e\u200d") || textescape.ErrorText(err) != err.Error() {
+			t.Errorf("%q: got %q, want it to hold %s once escaped", in, err, want)
+		}
 	}
 }

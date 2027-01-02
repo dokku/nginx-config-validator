@@ -25,7 +25,7 @@ func loadConfig(ctx context.Context, file string, confRoot string, blockContext 
 
 	config, err := validator.Load(ctx, validator.Input{FS: validator.RootFS("/"), Entry: entry, Context: blockContext, ConfRoot: confRoot}, validator.DefaultLimits)
 	if err != nil {
-		return nil, couldNotCheck(err.Error(), nil)
+		return nil, couldNotCheckFor(err)
 	}
 	return config, nil
 }

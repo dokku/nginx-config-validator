@@ -715,3 +715,25 @@ func TestClosePublishesAfterAnOlderPublish(t *testing.T) {
 		t.Fatalf("the last publish after close was %v, want it empty", codes(last))
 	}
 }
+
+func TestErrorDiagnosticsAreEscaped(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "inc\u202e\\u{202E}.conf"), "listen 80\n")
+	file := writeFile(t, filepath.Join(dir, "app.conf"), "listen 80;\n")
+	c := startServer(t, "version: 1\npaths:\n  include: ["+dir+"]\n", Options{Context: "server"})
+	c.open(t, file, 1, "include inc*.conf;\n")
+	var message string
+	for _, d := range c.next(t, file) {
+		if d.Severity == protocol.DiagnosticSeverityError {
+			message = fmt.Sprint(d.Message)
+		}
+	}
+	for _, d := range c.next(t, filepath.Join(dir, "inc\u202e\\u{202E}.conf")) {
+		if d.Severity == protocol.DiagnosticSeverityError {
+			message = fmt.Sprint(d.Message)
+		}
+	}
+	if !strings.Contains(message, `inc\u{202E}\\u{202E}.conf`) || strings.ContainsRune(message, 0x202e) {
+		t.Errorf("the error diagnostic should escape the file name: %q", message)
+	}
+}

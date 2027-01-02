@@ -58,18 +58,18 @@ var reservedName = rule{
 				switch {
 				case name.variable:
 					if mayStartWith(name.value, prefix, fold) {
-						c.Report(n, "%s refers to a %s name from variables, starting %q, which can start with the reserved prefix %q in rules.reserved-name.prefixes", n.Name(), name.kind, name.value, prefix)
+						c.Report(n, "%s refers to a %s name from variables, starting %s, which can start with the reserved prefix %s in rules.reserved-name.prefixes", n.Name(), name.kind, quoted(name.value), quoted(prefix))
 					}
 				case !hasNamePrefix(name.value, prefix, fold):
 					continue
 				case !name.reference && allowedDeclaration(c, n, name, allowed):
 					continue
 				case !name.reference:
-					c.Report(n, "%s declares the %s name %q, which starts with the reserved prefix %q in rules.reserved-name.prefixes", n.Name(), name.kind, name.value, prefix)
+					c.Report(n, "%s declares the %s name %s, which starts with the reserved prefix %s in rules.reserved-name.prefixes", n.Name(), name.kind, quoted(name.value), quoted(prefix))
 				case name.kind != "upstream":
-					c.Report(n, "%s refers to the %s name %q, which starts with the reserved prefix %q in rules.reserved-name.prefixes", n.Name(), name.kind, name.value, prefix)
+					c.Report(n, "%s refers to the %s name %s, which starts with the reserved prefix %s in rules.reserved-name.prefixes", n.Name(), name.kind, quoted(name.value), quoted(prefix))
 				case !containsName(allowed, name.value, fold):
-					c.Report(n, "%s refers to the %s name %q, which starts with the reserved prefix %q in rules.reserved-name.prefixes and is not in rules.reserved-name.allowed", n.Name(), name.kind, name.value, prefix)
+					c.Report(n, "%s refers to the %s name %s, which starts with the reserved prefix %s in rules.reserved-name.prefixes and is not in rules.reserved-name.allowed", n.Name(), name.kind, quoted(name.value), quoted(prefix))
 				default:
 					continue
 				}

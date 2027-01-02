@@ -31,10 +31,10 @@ var inheritedHTTPDirective = rule{
 		}
 		statement := strings.Join(append([]string{n.Name()}, n.Args()...), " ")
 		if len(directives.Lookup(n.Name())) == 0 {
-			c.Report(n, "%q is set at the top level of the http block and is not in the directive tables, so it may be inherited by every server block that does not set it; move it into a server block", statement)
+			c.Report(n, "%s is set at the top level of the http block and is not in the directive tables, so it may be inherited by every server block that does not set it; move it into a server block", quoted(statement))
 			return
 		}
-		c.Report(n, "%q is set at the top level of the http block, where every server block that does not set it inherits it; move it into a server block", statement)
+		c.Report(n, "%s is set at the top level of the http block, where every server block that does not set it inherits it; move it into a server block", quoted(statement))
 	},
 }
 

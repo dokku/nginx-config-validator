@@ -6,6 +6,8 @@ import (
 	"math"
 	"strconv"
 	"time"
+
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 )
 
 // ParseSize returns the number of bytes in an nginx size such as 512, 16k, 64m or 1g. Suffixes are case-insensitive.
@@ -30,10 +32,10 @@ func ParseSize(value string) (int64, error) {
 
 	n, err := parseDigits(number)
 	if err != nil {
-		return 0, fmt.Errorf("invalid size %q", value)
+		return 0, fmt.Errorf("invalid size %s", textescape.Quote(value))
 	}
 	if n > math.MaxInt64/multiplier {
-		return 0, fmt.Errorf("size %q is too large", value)
+		return 0, fmt.Errorf("size %s is too large", textescape.Quote(value))
 	}
 	return n * multiplier, nil
 }
@@ -47,7 +49,7 @@ func ParseTime(value string) (time.Duration, error) {
 		return 0, err
 	}
 	if ms > int64(math.MaxInt64/time.Millisecond) {
-		return 0, fmt.Errorf("time %q is too large", value)
+		return 0, fmt.Errorf("time %s is too large", textescape.Quote(value))
 	}
 	return time.Duration(ms) * time.Millisecond, nil
 }
@@ -88,8 +90,8 @@ const (
 // units first, and a space ends a unitless number. isSec returns seconds and refuses ms; otherwise it returns
 // milliseconds, and refuses y and M unless long is set
 func parseTime(value string, isSec bool, long bool) (int64, error) {
-	invalid := fmt.Errorf("invalid time %q", value)
-	tooLarge := fmt.Errorf("time %q is too large", value)
+	invalid := fmt.Errorf("invalid time %s", textescape.Quote(value))
+	tooLarge := fmt.Errorf("time %s is too large", textescape.Quote(value))
 	const maxInt = int64(math.MaxInt64)
 	cutoff, cutlim := maxInt/10, maxInt%10
 	var total, number int64

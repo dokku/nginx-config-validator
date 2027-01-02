@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/dokku/nginx-config-validator/paths"
+
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 )
 
 // RootFS returns a filesystem for the files under dir, an absolute directory, as os.DirFS does, that also implements
@@ -23,7 +25,7 @@ import (
 // symlinks are followed once, here.
 func RootFS(dir string) fs.FS {
 	if !rooted(dir) {
-		return rootFS{err: fmt.Errorf("validator.RootFS needs an absolute directory, got %q", dir)}
+		return rootFS{err: fmt.Errorf("validator.RootFS needs an absolute directory, got %s", textescape.Quote(dir))}
 	}
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = resolved
