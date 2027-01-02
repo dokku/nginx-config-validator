@@ -172,10 +172,20 @@ var unknownDirective = rule{
 	},
 }
 
-// versionRange describes the policy's nginx versions and modules for messages
+// versionRange describes the policy's nginx versions and modules for messages, worked out once per check
 func versionRange(c *Context) string {
+	if text, ok := c.Data["version-range"].(string); ok {
+		return text
+	}
+	text := describeVersionRange(c)
+	c.Data["version-range"] = text
+	return text
+}
+
+// describeVersionRange describes the policy's nginx versions and modules
+func describeVersionRange(c *Context) string {
 	p := c.Policy
-	versions := policyVersions(p, c.Tables())
+	versions := checkVersions(c)
 	text := "nginx " + versions[0]
 	if len(versions) > 1 {
 		text += " to " + versions[len(versions)-1]

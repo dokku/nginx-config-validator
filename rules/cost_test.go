@@ -8,7 +8,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	nginxconfig "github.com/dokku/nginx-config-parser"
+	"github.com/dokku/nginx-config-validator/analysis"
 	"github.com/dokku/nginx-config-validator/paths"
 	"github.com/dokku/nginx-config-validator/policy"
 	"github.com/dokku/nginx-config-validator/presets"
@@ -264,5 +267,67 @@ func TestSupersededFindingKeptWhenStricter(t *testing.T) {
 	}
 	if strings.Join(ids, ",") != "alias-prefix-slash-mismatch,alias-traversal" && strings.Join(ids, ",") != "alias-traversal,alias-prefix-slash-mismatch" {
 		t.Errorf("both findings should be kept, got %v", ids)
+	}
+}
+
+func TestCaptureAnalysisCostStaysLinear(t *testing.T) {
+	var rewrites strings.Builder
+	rewrites.WriteString("server {\n")
+	for i := 0; i < 5000; i++ {
+		fmt.Fprintf(&rewrites, "  rewrite ^/r%d/([a-z]+)/([^/]*)$ /x/$1/$2;\n", i)
+	}
+	rewrites.WriteString("  location /a {\n    root /srv/$1;\n  }\n}\n")
+	var nested strings.Builder
+	nested.WriteString("server {\n  location /a {\n")
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&nested, "    if ($uri ~ ^/%s[^/]x%s$) { return 404; }\n", strings.Repeat("(", 300), strings.Repeat(")", 300))
+	}
+	nested.WriteString("    root /srv/$1;\n  }\n}\n")
+	for _, id := range []string{"unsafe-path-variable", "dot-segment-in-path", "unsafe-regex-capture"} {
+		for name, config := range map[string]string{"rewrites": rewrites.String(), "nested": nested.String()} {
+			start := time.Now()
+			checkConfig(t, isolated(id), "http", config, nil)
+			if elapsed := time.Since(start); elapsed > 3*time.Second {
+				t.Errorf("%s: %s took %v", id, name, elapsed)
+			}
+		}
+	}
+}
+
+func TestCaptureAnalysisStopsWhenCancelled(t *testing.T) {
+	config := &rules.Config{Loaded: true}
+	for i := 0; i < 10; i++ {
+		config.Nodes = append(config.Nodes, &rules.Node{Statement: &nginxconfig.Statement{Tokens: []nginxconfig.Token{{Value: "rewrite"}, {Value: "^/([a-z]+)$"}, {Value: "/x/$1"}}}})
+	}
+	p := isolated("unsafe-regex-capture")
+	p.Allow.FragmentCaptures = true
+	c := rules.NewContext(config, p, paths.Checker{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c.SetContext(ctx)
+	v := c.Analysis().Variable("1")
+	if v.Class != analysis.ClassUnsafe || !strings.Contains(v.Reason, "stopped") {
+		t.Errorf("a stopped analysis should leave $1 unsafe, got %+v", v)
+	}
+	if c.Err() != context.Canceled {
+		t.Errorf("the analysis should stop with the context's error, got %v", c.Err())
+	}
+}
+
+func TestPolicyVersionsWorkedOutOncePerCheck(t *testing.T) {
+	visits, restore := rules.CountVisits("policy-versions")
+	defer restore()
+	var b strings.Builder
+	b.WriteString("server {\n")
+	for i := 0; i < 200; i++ {
+		fmt.Fprintf(&b, "  unknown_%d 1;\n  add_header X-%d 1;\n", i, i)
+	}
+	b.WriteString("}\n")
+	report, _ := checkConfig(t, isolated("unknown-directive"), "http", b.String(), nil)
+	if len(report.Findings) != 200 {
+		t.Fatalf("each unknown directive should be reported, got %d", len(report.Findings))
+	}
+	if *visits > 1 {
+		t.Errorf("the policy's nginx versions were worked out %d times in one check", *visits)
 	}
 }
