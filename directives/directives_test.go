@@ -1,12 +1,40 @@
 package directives
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestTableHasCoreDirectives(t *testing.T) {
 	for _, name := range []string{"root", "alias", "location", "server", "if", "include", "map", "proxy_pass", "content_by_lua_block", "js_import", "echo_location", "more_set_headers"} {
 		if len(Lookup(name)) == 0 {
 			t.Errorf("expected %s in the tables", name)
 		}
+	}
+}
+
+func TestTableHasEveryBundledModule(t *testing.T) {
+	for name, module := range map[string]string{"redis_pass": "redis", "redis_read_timeout": "redis", "override_method": "coolkit"} {
+		findModule(t, name, module)
+	}
+}
+
+func TestRedisTablesFollowOpenRestysFork(t *testing.T) {
+	bind := findModule(t, "redis_bind", "redis")
+	if !slices.Contains(bind.Flags, "NGX_CONF_TAKE1") || slices.Contains(bind.Flags, "NGX_CONF_TAKE12") {
+		t.Errorf("redis_bind takes one argument in OpenResty's ngx_http_redis, got flags %v", bind.Flags)
+	}
+	if kinds := ArgKinds("redis_bind", "location", []string{"127.0.0.1"}); len(kinds) != 1 || kinds[0] != KindAddress {
+		t.Errorf("redis_bind 127.0.0.1 kinds = %v, want an address", kinds)
+	}
+	if kinds := ArgKinds("redis_bind", "location", []string{"127.0.0.1", "transparent"}); len(kinds) != 2 || kinds[1] == KindLiteral {
+		t.Errorf("a second redis_bind argument, which OpenResty refuses, should not be read as a literal, got %v", kinds)
+	}
+}
+
+func TestTableSkipsTestOnlyDirectives(t *testing.T) {
+	if len(Lookup("lua_fake_shm")) > 0 {
+		t.Error("lua_fake_shm is defined only by lua-nginx-module's tests and should not be in the tables")
 	}
 }
 

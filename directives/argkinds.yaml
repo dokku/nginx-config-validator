@@ -1208,9 +1208,6 @@ lua_capture_error_log:
 lua_code_cache:
   args: [literal]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_code_cache
-lua_fake_shm:
-  args: [literal, size]
-  source: lua/t/data/fake-shm-module/ngx_http_lua_fake_shm_module.c:ngx_http_lua_fake_shm
 lua_load_resty_core:
   args: [literal]
   source: lua/src/ngx_http_lua_directive.c:ngx_http_lua_load_resty_core
@@ -1479,6 +1476,9 @@ more_set_headers:
 more_set_input_headers:
   rest: literal
   source: headers_more/src/ngx_http_headers_more_headers_in.c:ngx_http_headers_more_set_input_headers
+override_method:
+  rest: literal
+  source: coolkit/src/ngx_coolkit_module.c:ngx_coolkit_conf_override_method
 rds_csv:
   args: [literal]
   source: rds_csv/src/ngx_http_rds_csv_filter_module.c:ngx_http_rds_csv
@@ -1536,11 +1536,14 @@ redis2_raw_queries:
 redis2_raw_query:
   args: [literal]
   source: redis2/src/ngx_http_redis2_util.c:ngx_http_redis2_set_complex_value_slot
+redis_bind:
+  pick: off-or
+  args: [address]
+  source: redis/ngx_http_redis_module.c:ngx_http_upstream_bind_set_slot
 redis_pass:
   args: [upstream-url]
   category: [upstream]
-  outside_tables: true
-  source: ngx_http_redis/ngx_http_redis_module.c:ngx_http_redis_pass
+  source: redis/ngx_http_redis_module.c:ngx_http_redis_pass
 set_decrypt_session:
   args: [literal, literal]
   source: ndk/src/ndk_set_var.c:ndk_set_var_value

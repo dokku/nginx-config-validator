@@ -2,7 +2,9 @@
 set -eo pipefail
 
 # Clones nginx and the third-party modules into a cache directory and regenerates directives/table.gen.go.
-# The module list follows the modules OpenResty enables by default, plus njs.
+# The module list follows the modules OpenResty enables by default, plus njs. Test directories are not read. A module
+# written as name=url#ref is read at that tag or commit, as for OpenResty's own fork of ngx_http_redis, which OpenResty
+# bundles at a release tag.
 
 main() {
   declare desc="regenerate the directive tables"
@@ -31,14 +33,21 @@ main() {
     "xss=https://github.com/openresty/xss-nginx-module.git"
     "array_var=https://github.com/openresty/array-var-nginx-module.git"
     "lua_upstream=https://github.com/openresty/lua-upstream-nginx-module.git"
+    "redis=https://github.com/openresty/ngx_http_redis.git#v0.41"
+    "coolkit=https://github.com/FRiCKLE/ngx_coolkit.git"
   )
 
   local args=(-nginx "$cache/nginx" -out "$repo_root/directives/table.gen.go")
-  local spec name url
+  local spec name url ref
   for spec in "${modules[@]}"; do
     name="${spec%%=*}"
     url="${spec#*=}"
-    fetch "$cache/$name" "$url"
+    ref=""
+    if [[ "$url" == *"#"* ]]; then
+      ref="${url#*#}"
+      url="${url%%#*}"
+    fi
+    fetch "$cache/$name" "$url" "$ref"
     args+=(-module "$name=$cache/$name")
   done
 
@@ -46,13 +55,17 @@ main() {
 }
 
 fetch() {
-  declare desc="clone a repository, or update an existing clone"
-  local dir="$1" url="$2"
+  declare desc="clone a repository, or update an existing clone, at a tag or commit when one is given"
+  local dir="$1" url="$2" ref="${3:-}"
   if [[ -d "$dir/.git" ]]; then
+    git -C "$dir" remote set-url origin "$url"
     git -C "$dir" fetch --quiet --tags origin
     git -C "$dir" reset --quiet --hard origin/HEAD
   else
     git clone --quiet "$url" "$dir"
+  fi
+  if [[ -n "$ref" ]]; then
+    git -C "$dir" checkout --quiet --detach "$ref"
   fi
 }
 

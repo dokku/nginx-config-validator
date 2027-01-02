@@ -30,7 +30,7 @@ And these references:
 | `limit_conn` | `http`, `stream` | `limit_conn NAME number` |
 | `proxy_cache`, `fastcgi_cache`, `uwsgi_cache`, `scgi_cache` | `http` | the zone name |
 
-A target's host is the text after any scheme such as `http://` and before any port, uri or query. A `unix:` target names no upstream. `tunnel_pass` with no target goes to `$host:$request_port`. `redis_pass` comes from the redis module that OpenResty bundles, which is not in the directive tables; the rule checks it by name.
+A target's host is the text after any scheme such as `http://` and before any port, uri or query. A `unix:` target names no upstream. `tunnel_pass` with no target goes to `$host:$request_port`.
 
 Names are compared the way nginx compares them: zone names byte for byte, and upstream names ignoring the case of ASCII letters, so `DOKKU_app` matches the prefix `dokku_` in an `upstream` name or a `proxy_pass` host but not in a zone name. The same goes for `allowed`, whose entries match whole upstream names. A declared name ends at its first `:`. The key of `limit_req_zone` and `limit_conn_zone` and the path of a cache is not a name, even when it looks like `zone=...`.
 

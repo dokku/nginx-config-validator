@@ -43,6 +43,8 @@ var symbolModules = map[string]string{
 	"ngx_http_form_input_module":          "form_input",
 	"ngx_http_xss_filter_module":          "xss",
 	"ngx_http_array_var_module":           "array_var",
+	"ngx_http_redis_module":               "redis",
+	"ngx_coolkit_module":                  "coolkit",
 }
 
 // ignoredSymbols are symbols ending in _module that are not directive table modules: nginx's own arrays and counters,

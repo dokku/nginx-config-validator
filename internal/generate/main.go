@@ -196,7 +196,8 @@ func readNginx(dir string, since string) (map[string]*entry, map[string]*variabl
 	return table, variables, versions, nil
 }
 
-// readModule reads a third-party module at its checked-out commit and returns the commit
+// readModule reads a third-party module at its checked-out commit and returns the commit. Sources in test
+// directories are skipped
 func readModule(table map[string]*entry, name string, dir string) (string, error) {
 	commit, err := git(dir, "rev-parse", "HEAD")
 	if err != nil {
@@ -207,6 +208,9 @@ func readModule(table map[string]*entry, name string, dir string) (string, error
 		return "", err
 	}
 	for _, file := range strings.Fields(files) {
+		if testSource(file) {
+			continue
+		}
 		source, err := os.ReadFile(path.Join(dir, file))
 		if err != nil {
 			return "", err
@@ -218,6 +222,17 @@ func readModule(table map[string]*entry, name string, dir string) (string, error
 		}
 	}
 	return strings.TrimSpace(commit), nil
+}
+
+// testSource returns whether a module source file sits in a test directory, t, test or tests at any depth, such as
+// lua-nginx-module's t/data, whose C sources build test-only modules that no build of the module has
+func testSource(file string) bool {
+	for _, dir := range strings.Split(path.Dir(file), "/") {
+		if dir == "t" || dir == "test" || dir == "tests" {
+			return true
+		}
+	}
+	return false
 }
 
 // moduleName returns the module name for an nginx source file, such as http_ssl for src/http/modules/ngx_http_ssl_module.c
