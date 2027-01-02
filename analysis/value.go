@@ -32,6 +32,12 @@ func (p Part) String() string {
 // (ngx_http_script.c: ngx_http_script_compile): $1 to $9 are one digit, ${name} is braced, and a name is made of
 // letters, digits and underscores. A $ that does not start a variable is kept as text.
 func Parse(value string) []Part {
+	if dollar := strings.IndexByte(value, '$'); dollar < 0 || dollar == len(value)-1 {
+		if value == "" {
+			return []Part{}
+		}
+		return []Part{{Text: value}}
+	}
 	parts := []Part{}
 	literal := strings.Builder{}
 	flush := func() {

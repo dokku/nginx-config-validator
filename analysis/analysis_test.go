@@ -21,11 +21,22 @@ func TestParse(t *testing.T) {
 		{"/a/$/b", []Part{{Text: "/a/$/b"}}},
 		{"/a/${/b", []Part{{Text: "/a/${/b"}}},
 		{"", []Part{}},
+		{"$", []Part{{Text: "$"}}},
+		{"$$", []Part{{Text: "$$"}}},
+		{"a$b$", []Part{{Text: "a"}, {Var: "b"}, {Text: "$"}}},
 	}
 	for _, c := range cases {
 		if got := Parse(c.value); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("Parse(%q) = %#v, want %#v", c.value, got, c.want)
 		}
+	}
+}
+
+// TestParseLiteralAllocatesOnce checks that a value without variables is read without copying its text
+func TestParseLiteralAllocatesOnce(t *testing.T) {
+	value := strings.Repeat("a.example.com", 100)
+	if allocs := testing.AllocsPerRun(100, func() { Parse(value) }); allocs > 1 {
+		t.Errorf("Parse of a literal made %.0f allocations, want 1", allocs)
 	}
 }
 

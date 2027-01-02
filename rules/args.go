@@ -55,7 +55,10 @@ func Parent(c *Context, n *Node) string {
 
 // Args returns a node's arguments with their kinds
 func Args(c *Context, n *Node) []Arg {
-	values := directives.ArgValues(n.Name(), n.Args())
+	values := n.Args()
+	if n.Name() == "if" {
+		values = directives.ArgValues(n.Name(), values)
+	}
 	kinds := directives.ArgKinds(n.Name(), Parent(c, n), n.Args())
 	args := make([]Arg, 0, len(values))
 	for i, value := range values {
