@@ -27,7 +27,8 @@ type Limits struct {
 	MaxBytes        int64
 	MaxIncludeDepth int
 	// MaxBlockDepth is how deep blocks may nest, counted from the fragment's top level and through included files. The
-	// parser is given the same limit for each file, so it never refuses a depth this allows
+	// parser is given the same limit for each file, so it never refuses a depth this allows. A value above
+	// MaxBlockDepthCeiling uses MaxBlockDepthCeiling, since the parser and the rules walk blocks recursively
 	MaxBlockDepth int
 	// MaxGlobEntries is how many directory entries and files the include globs of a check may look at in total
 	MaxGlobEntries int
@@ -50,6 +51,9 @@ func (l Limits) withDefaults() Limits {
 	if l.MaxBlockDepth <= 0 {
 		l.MaxBlockDepth = defaultMaxBlockDepth
 	}
+	if l.MaxBlockDepth > MaxBlockDepthCeiling {
+		l.MaxBlockDepth = MaxBlockDepthCeiling
+	}
 	if l.MaxGlobEntries <= 0 {
 		l.MaxGlobEntries = defaultMaxGlobEntries
 	}
@@ -58,6 +62,10 @@ func (l Limits) withDefaults() Limits {
 	}
 	return l
 }
+
+// MaxBlockDepthCeiling is the highest Limits.MaxBlockDepth a check uses. The parser and the rules walk blocks
+// recursively, and a much deeper config could grow the stack past what the Go runtime allows, which stops the process
+const MaxBlockDepthCeiling = 10000
 
 // contextCheckInterval is how many statements a rule sees between checks of the context, so a cancelled or timed out
 // check stops during a rule rather than after it

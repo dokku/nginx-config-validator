@@ -429,3 +429,22 @@ func TestDefaultStatementLimitFitsALargeDokkuHost(t *testing.T) {
 		t.Errorf("a whole config of %d apps failed the check: %v", apps, err)
 	}
 }
+
+func TestCheckCapsTheBlockDepthLimit(t *testing.T) {
+	limits := DefaultLimits
+	limits.MaxBlockDepth = 1 << 30
+	root := writeFiles(t, map[string]string{
+		"ok.conf":   strings.Repeat("a{", MaxBlockDepthCeiling) + strings.Repeat("}", MaxBlockDepthCeiling),
+		"deep.conf": strings.Repeat("a{", MaxBlockDepthCeiling+1) + strings.Repeat("}", MaxBlockDepthCeiling+1),
+	})
+	for entry, allowed := range map[string]bool{"ok.conf": true, "deep.conf": false} {
+		seen := []string{}
+		_, err := check(t, root, Input{Entry: filepath.Join(root, entry), Context: "http", ConfRoot: root}, recordRule{seen: &seen}, limits)
+		if allowed && err != nil {
+			t.Errorf("%s: a block depth at the ceiling should be checked: %v", entry, err)
+		}
+		if !allowed && (err == nil || !strings.Contains(err.Error(), fmt.Sprintf("nested more than %d deep", MaxBlockDepthCeiling))) {
+			t.Errorf("%s: a block depth past the ceiling should fail the check even with a higher limit, got %v", entry, err)
+		}
+	}
+}
