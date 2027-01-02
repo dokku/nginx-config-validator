@@ -274,7 +274,7 @@ func TestCheckLimitsBlockDepth(t *testing.T) {
 		if allowed && err != nil {
 			t.Errorf("%s: %v", entry, err)
 		}
-		if !allowed && (err == nil || !strings.Contains(err.Error(), "blocks are nested more than 3 deep")) {
+		if !allowed && (err == nil || !strings.Contains(err.Error(), "nested more than 3 deep")) {
 			t.Errorf("%s: expected a block depth error, got %v", entry, err)
 		}
 	}
@@ -313,6 +313,35 @@ func TestCheckUnsetLimitsUseTheDefaults(t *testing.T) {
 				t.Errorf("%+v %s: expected the default block depth to fail the check", limits, entry)
 			}
 		}
+	}
+}
+
+func TestCheckBlockDepthAboveTheParserDefault(t *testing.T) {
+	limits := DefaultLimits
+	limits.MaxBlockDepth = 200
+	root := writeFiles(t, map[string]string{
+		"ok.conf":   nested(150, "x;\n"),
+		"deep.conf": nested(201, "x;\n"),
+	})
+	for entry, allowed := range map[string]bool{"ok.conf": true, "deep.conf": false} {
+		seen := []string{}
+		_, err := check(t, root, Input{Entry: filepath.Join(root, entry), Context: "http", ConfRoot: root}, recordRule{seen: &seen}, limits)
+		if allowed && err != nil {
+			t.Errorf("%s: a block depth within Limits.MaxBlockDepth should be checked: %v", entry, err)
+		}
+		if !allowed && (err == nil || !strings.Contains(err.Error(), "nested more than 200 deep")) {
+			t.Errorf("%s: expected a block depth error, got %v", entry, err)
+		}
+	}
+}
+
+func TestCheckRefusesALongOpenLuaString(t *testing.T) {
+	body := "content_by_lua_block {\n  local s = \"" + strings.Repeat("{}", 1500) + "\n}\n"
+	root := writeFiles(t, map[string]string{"app.conf": body})
+	seen := []string{}
+	_, err := check(t, root, Input{Entry: filepath.Join(root, "app.conf"), Context: "location", ConfRoot: root}, recordRule{seen: &seen}, DefaultLimits)
+	if err == nil || !strings.Contains(err.Error(), "cannot be checked") {
+		t.Errorf("a Lua string left open past the parser's read window should fail the check, got %v", err)
 	}
 }
 

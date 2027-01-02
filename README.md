@@ -96,7 +96,7 @@ Files are read only through the given `fs.FS`, using absolute nginx paths from i
 - Includes may nest 10 deep, and a cycle is an error.
 - A check reads at most 1000 files and 16 MiB in total.
 - Include globs may look at 100000 files and directory entries in total, `Limits.MaxGlobEntries` in the SDK. More is an error.
-- Blocks may nest 64 deep, counted from the fragment's top level and continuing through included files, so an include inside two blocks adds to those two. Deeper nesting is an error.
+- Blocks may nest 64 deep, `Limits.MaxBlockDepth` in the SDK, counted from the fragment's top level and continuing through included files, so an include inside two blocks adds to those two. Deeper nesting is an error. The parser is given the same limit for each file, so it refuses a file nested too deep before reading into it, and a higher `Limits.MaxBlockDepth` is not cut short by the parser's own default of 128.
 
 With `paths.check: resolve`, the default, symlinks are followed through the filesystem, which must implement `io/fs.ReadLinkFS`. `os.DirFS` and `validator.RootFS` do. Link targets are read from the root of the filesystem, which matches nginx only when the filesystem is rooted at `/`. With `paths.check: lexical`, paths are compared as cleaned text, for configs whose files live inside another filesystem, such as a container.
 
