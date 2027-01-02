@@ -18,6 +18,7 @@ import (
 	"unicode/utf16"
 
 	nginxconfig "github.com/dokku/nginx-config-parser"
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 	"github.com/dokku/nginx-config-validator/policy"
 	"github.com/dokku/nginx-config-validator/validator"
 	"go.lsp.dev/jsonrpc2"
@@ -521,7 +522,7 @@ func (s *Server) check(ctx context.Context, doc uri.URI, version int32, transien
 	byFile := map[string][]protocol.Diagnostic{file: {}}
 	if err != nil {
 		target, line := errorLocation(err.Error(), file)
-		byFile[target] = append(byFile[target], diagnostic(line, lengths.get(target, line), protocol.DiagnosticSeverityError, "", "", err.Error()))
+		byFile[target] = append(byFile[target], diagnostic(line, lengths.get(target, line), protocol.DiagnosticSeverityError, "", "", textescape.ErrorText(err)))
 	} else {
 		for _, f := range report.Findings {
 			severity := protocol.DiagnosticSeverityWarning

@@ -45,13 +45,13 @@ func Write(w io.Writer, format string, r *validator.Report, opts Options) error 
 	case "github":
 		return writeGitHub(w, r)
 	}
-	return fmt.Errorf("unknown format %q, expected one of %s", format, strings.Join(Formats, ", "))
+	return fmt.Errorf("unknown format %s, expected one of %s", textescape.Quote(format), strings.Join(Formats, ", "))
 }
 
 // writeText writes one line per finding, then a summary unless quiet
 func writeText(w io.Writer, r *validator.Report, quiet bool) error {
 	for _, f := range r.Findings {
-		if _, err := fmt.Fprintf(w, "%s:%d: %s: %s [%s, risk %s]\n", escapeText(f.File), f.Line, escapeText(string(f.Action)), escapeText(f.Message), escapeText(f.RuleID), escapeText(string(f.Risk))); err != nil {
+		if _, err := fmt.Fprintf(w, "%s:%d: %s: %s [%s, risk %s]\n", escapeText(f.File), f.Line, escapeText(string(f.Action)), escapeMessage(f.Message, ""), escapeText(f.RuleID), escapeText(string(f.Risk))); err != nil {
 			return err
 		}
 	}
@@ -76,9 +76,15 @@ func escapeText(s string) string {
 	return escapeHidden(s, "")
 }
 
-// escapeHidden escapes the characters textescape.Hidden reports, except those in keep
+// escapeHidden escapes the characters textescape.Hidden reports, and backslashes, except those in keep
 func escapeHidden(s string, keep string) string {
 	return textescape.Escape(s, textescape.Hidden, keep)
+}
+
+// escapeMessage escapes the characters textescape.Hidden reports in a finding message, except those in keep. The
+// message's backslashes were escaped when the finding was made, so they are left as they are
+func escapeMessage(s string, keep string) string {
+	return textescape.Again(s, textescape.Hidden, keep)
 }
 
 // writeJSON writes the report as JSON
@@ -99,7 +105,7 @@ func writeGitHub(w io.Writer, r *validator.Report) error {
 		if f.Action == policy.ActionRefuse {
 			level = "error"
 		}
-		message := escapeGitHubData(fmt.Sprintf("%s (%s)", f.Message, f.DocsURL))
+		message := escapeGitHubData(escapeMessage(f.Message, "\r\n") + " (" + escapeHidden(f.DocsURL, "\r\n") + ")")
 		line := ""
 		if f.Line > 0 {
 			line = fmt.Sprintf(",line=%d", f.Line)
@@ -113,7 +119,7 @@ func writeGitHub(w io.Writer, r *validator.Report) error {
 
 // escapeGitHubData escapes a workflow command message
 func escapeGitHubData(s string) string {
-	return strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A").Replace(escapeHidden(s, "\r\n"))
+	return strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A").Replace(s)
 }
 
 // escapeGitHubProperty escapes a workflow command property value

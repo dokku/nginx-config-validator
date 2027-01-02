@@ -4,9 +4,10 @@ import (
 	"fmt"
 	"regexp"
 	"regexp/syntax"
-	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 )
 
 // braceQuantifier matches a {n}, {n,} or {n,m} quantifier at the start of the text, which Go and PCRE read the same way
@@ -73,7 +74,7 @@ func RegexGroups(pattern string, caseless bool) (groups map[int]Group, ok bool) 
 
 	groups = map[int]Group{}
 	syntaxProblem := allowlistProblem(pattern, parsed, false)
-	quoted := strconv.Quote(pattern)
+	quoted := textescape.Quote(pattern)
 	regexFacts(parsed, func(node *syntax.Regexp, group facts) {
 		query := group.query
 		if syntaxProblem != "" {

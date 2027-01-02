@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/dokku/nginx-config-validator/analysis"
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 	"github.com/dokku/nginx-config-validator/rules"
 )
 
@@ -128,8 +129,19 @@ func Simulate(config *rules.Config, request Request, prefix string) (*Result, er
 
 // SimulateContext works out what nginx does with a request to a loaded config. prefix is the nginx prefix relative
 // paths resolve against; empty means DefaultPrefix. A *CannotSimulateError means the answer would be a guess. It
-// stops with the context's error when ctx is done.
+// stops with the context's error when ctx is done. The text of its errors is escaped as finding messages are
+// (textescape.Escaped), since it quotes config text and file names; errors.As and errors.Is still see the error
+// underneath.
 func SimulateContext(ctx context.Context, config *rules.Config, request Request, prefix string) (*Result, error) {
+	result, err := simulateContext(ctx, config, request, prefix)
+	if err != nil {
+		return nil, textescape.EscapeError(err)
+	}
+	return result, nil
+}
+
+// simulateContext is SimulateContext with errors as they were made
+func simulateContext(ctx context.Context, config *rules.Config, request Request, prefix string) (*Result, error) {
 	if prefix == "" {
 		prefix = DefaultPrefix
 	}
@@ -148,7 +160,7 @@ func SimulateContext(ctx context.Context, config *rules.Config, request Request,
 		request.Scheme = "http"
 	}
 	if request.Scheme != "http" && request.Scheme != "https" {
-		return nil, fmt.Errorf("unknown scheme %q, expected http or https", request.Scheme)
+		return nil, fmt.Errorf("unknown scheme %s, expected http or https", textescape.Quote(request.Scheme))
 	}
 	if request.Address == "" {
 		request.Address = "0.0.0.0"
@@ -164,7 +176,7 @@ func SimulateContext(ctx context.Context, config *rules.Config, request Request,
 	}
 	address, err := netip.ParseAddr(request.Address)
 	if err != nil {
-		return nil, fmt.Errorf("the address %q is not an IP address", request.Address)
+		return nil, fmt.Errorf("the address %s is not an IP address", textescape.Quote(request.Address))
 	}
 	address = address.Unmap()
 
@@ -372,7 +384,7 @@ func (s *state) findVirtualServer(addr *listenAddr, host string) (*server, strin
 				return nil, "", err
 			}
 			if entry.name.regex == nil {
-				return nil, "", &CannotSimulateError{Reason: fmt.Sprintf("server_name %q: %s", entry.name.name, entry.name.regexErr)}
+				return nil, "", &CannotSimulateError{Reason: fmt.Sprintf("server_name %s: %s", textescape.Quote(entry.name.name), entry.name.regexErr)}
 			}
 			if match := entry.name.regex.FindStringSubmatch(analysis.Latin1(host)); match != nil {
 				s.setCaptures(match)
@@ -412,7 +424,7 @@ func (s *state) findLocation(level *location) (int, *location, error) {
 				return 0, nil, err
 			}
 			if loc.regex == nil {
-				return 0, nil, &CannotSimulateError{Reason: fmt.Sprintf("location at %q line %d: %s", loc.node.File, loc.node.Line, loc.regexErr)}
+				return 0, nil, &CannotSimulateError{Reason: fmt.Sprintf("location at %s line %d: %s", textescape.Quote(loc.node.File), loc.node.Line, loc.regexErr)}
 			}
 			match := loc.regex.FindStringSubmatch(analysis.Latin1(s.result.URI))
 			if match == nil {
@@ -431,7 +443,7 @@ func (s *state) findLocation(level *location) (int, *location, error) {
 
 		if len(level.predicates) > 0 {
 			loc := level.predicates[0]
-			return 0, nil, &CannotSimulateError{Reason: fmt.Sprintf("location %q at %q line %d depends on a variable's value", loc.name, loc.node.File, loc.node.Line)}
+			return 0, nil, &CannotSimulateError{Reason: fmt.Sprintf("location %s at %s line %d depends on a variable's value", textescape.Quote(loc.name), textescape.Quote(loc.node.File), loc.node.Line)}
 		}
 	}
 	return rc, matched, nil

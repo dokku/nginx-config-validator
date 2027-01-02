@@ -203,7 +203,7 @@ func (c *CheckCommand) run(ctx context.Context, arguments map[string]command.Arg
 		if errors.Is(err, context.Canceled) {
 			return err
 		}
-		return couldNotCheck(err.Error(), nil)
+		return couldNotCheckFor(err)
 	}
 
 	if result.Allowed && c.sandboxTest {
@@ -262,7 +262,7 @@ func (c *CheckCommand) runSandbox(ctx context.Context, p *policy.Policy, result 
 		if p.Nginx.Distro != "" {
 			_, tag, err := sandbox.DistroDockerfile(p.Nginx.Distro)
 			if err != nil {
-				return couldNotCheck(err.Error(), nil)
+				return couldNotCheckFor(err)
 			}
 			opts.Image = tag
 		}
@@ -308,7 +308,7 @@ func sandboxError(err error) error {
 	if errors.Is(err, context.Canceled) {
 		return err
 	}
-	return couldNotCheck("--sandbox-test could not run nginx -t: "+err.Error(), nil)
+	return couldNotCheckFor(fmt.Errorf("--sandbox-test could not run nginx -t: %w", err))
 }
 
 // loadPolicy returns the preset named by --preset, or the policy file named by --policy
@@ -324,14 +324,40 @@ func (c *CheckCommand) loadPolicy() (*policy.Policy, error) {
 	defer f.Close()
 	p, err := validator.LoadPolicy(f)
 	if err != nil {
-		return nil, couldNotCheck(err.Error(), nil)
+		return nil, couldNotCheckFor(err)
 	}
 	return p, nil
 }
 
-// couldNotCheck returns an error that exits with ExitCouldNotCheck
+// couldNotCheck returns an error that exits with ExitCouldNotCheck. The message and the cause are escaped as output
+// text is, since they can name files
 func couldNotCheck(message string, err error) error {
-	return &command.UserError{Message: message, Code: ExitCouldNotCheck, Err: err}
+	var cause error
+	if err != nil {
+		cause = escapedError{err}
+	}
+	return &command.UserError{Message: textescape.Text(message), Code: ExitCouldNotCheck, Err: cause}
+}
+
+// couldNotCheckFor returns an error that exits with ExitCouldNotCheck with an error's text as its message, escaped
+// as output text is (textescape.ErrorText), since it can name files and hold nginx's output
+func couldNotCheckFor(err error) error {
+	return &command.UserError{Message: textescape.ErrorText(err), Code: ExitCouldNotCheck}
+}
+
+// escapedError is an error whose text is escaped as output text is
+type escapedError struct {
+	err error
+}
+
+// Error returns the escaped text of the error
+func (e escapedError) Error() string {
+	return textescape.ErrorText(e.err)
+}
+
+// Unwrap returns the error
+func (e escapedError) Unwrap() error {
+	return e.err
 }
 
 // validFormat returns whether a format is one of the allowed ones

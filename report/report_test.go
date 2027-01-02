@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 	"github.com/dokku/nginx-config-validator/policy"
 	"github.com/dokku/nginx-config-validator/rules"
 	"github.com/dokku/nginx-config-validator/validator"
@@ -44,6 +45,26 @@ func TestTextEscapesControlCharacters(t *testing.T) {
 	want := "/a\\x0ab.conf:1: refuse: bad\\x0aallowed (0 findings)\\x1b[2K [custom-x, risk low]\nrefused (1 findings)\n"
 	if b.String() != want {
 		t.Errorf("got %q, want %q", b.String(), want)
+	}
+}
+
+func TestTextDoesNotDoubleMessageBackslashes(t *testing.T) {
+	r := &validator.Report{Findings: []validator.Finding{
+		{RuleID: "x", Risk: policy.RiskLow, Action: policy.ActionWarn, Message: textescape.Message("a\\u{202E}b\u202e"), File: "/a\\u{202E}.conf", Line: 1},
+	}}
+	var b bytes.Buffer
+	if err := Write(&b, "text", r, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `/a\\u{202E}.conf:1: warn: a\\u{202E}b\u{202E} [x, risk low]` + "\n"; !strings.HasPrefix(b.String(), want) {
+		t.Errorf("got %q, want it to start with %q", b.String(), want)
+	}
+	b.Reset()
+	if err := Write(&b, "github", r, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `::warning file=/a\\u{202E}.conf,line=1,title=x::a\\u{202E}b\u{202E} ()`; !strings.HasPrefix(b.String(), want) {
+		t.Errorf("got %q, want it to start with %q", b.String(), want)
 	}
 }
 

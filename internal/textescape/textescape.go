@@ -3,17 +3,32 @@
 package textescape
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
 )
 
 // Escape escapes every character escaped returns true for, except those in keep: a control character below U+00A0 as
-// \xNN, and any other as \u{NNNN}
+// \xNN, and any other as \u{NNNN}. A backslash becomes \\, unless keep holds it, so a value holding the text \u{202E}
+// does not print like one holding U+202E
 func Escape(s string, escaped func(rune) bool, keep string) string {
+	return escape(s, escaped, keep, true)
+}
+
+// Again escapes text that Escape or Message already escaped, such as a finding message, once more with another set
+// of characters, leaving its backslashes as they are so they are not doubled
+func Again(s string, escaped func(rune) bool, keep string) string {
+	return escape(s, escaped, keep, false)
+}
+
+// escape escapes s, and its backslashes when backslashes is set
+func escape(s string, escaped func(rune) bool, keep string, backslashes bool) string {
 	var b strings.Builder
 	for _, r := range s {
 		switch {
+		case r == '\\' && backslashes && !strings.ContainsRune(keep, r):
+			b.WriteString(`\\`)
 		case strings.ContainsRune(keep, r) || !escaped(r):
 			b.WriteRune(r)
 		case r < 0xa0:
@@ -25,7 +40,88 @@ func Escape(s string, escaped func(rune) bool, keep string) string {
 	return b.String()
 }
 
-// Message escapes the characters Invisible returns true for, as finding messages hold them
+// Quote returns a value between double quotes for a message or error, with each double quote in it doubled, so the
+// value cannot end its own quotes: "a"" b" is the value a" b. Nothing else is escaped here, since the message or error
+// is escaped as a whole (Message or ErrorText), and escaping the value as well would double its backslashes
+func Quote(s string) string {
+	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+}
+
+// Text escapes the characters Hidden returns true for, and backslashes, for text printed outside findings, such as an
+// error that names a file
+func Text(s string) string {
+	return Escape(s, Hidden, "")
+}
+
+// Multiline is an error whose text is made of lines that are printed on their own, such as a list of problems or a
+// program's output. Its Error text is its lines joined with line feeds
+type Multiline interface {
+	error
+	Lines() []string
+}
+
+// Lines is a Multiline error holding its lines
+type Lines []string
+
+// Error returns the lines joined with line feeds
+func (l Lines) Error() string {
+	return strings.Join(l, "\n")
+}
+
+// Lines returns the lines
+func (l Lines) Lines() []string {
+	return l
+}
+
+// Escaped is an error whose text is already escaped as Message does, so ErrorText leaves it as it is
+type Escaped struct {
+	Text string
+	Err  error
+}
+
+// Error returns the escaped text
+func (e *Escaped) Error() string {
+	return e.Text
+}
+
+// Unwrap returns the error underneath
+func (e *Escaped) Unwrap() error {
+	return e.Err
+}
+
+// EscapeError returns an error whose text is err's escaped as Message does, wrapping err, or err itself when its
+// text already is
+func EscapeError(err error) error {
+	var escaped *Escaped
+	if errors.As(err, &escaped) && err.Error() == escaped.Text {
+		return err
+	}
+	return &Escaped{Text: ErrorText(err), Err: err}
+}
+
+// ErrorText returns an error's text escaped as Message does, line feeds included. When the error is or wraps a
+// Multiline error whose text ends it, each of that error's lines is escaped on its own, so the line feeds the
+// validator put between them stay and any inside a line are escaped. Only the validator's own errors are Multiline,
+// and each of their lines after the first starts with text the validator wrote, so untrusted text cannot start one
+func ErrorText(err error) string {
+	full := err.Error()
+	var escaped *Escaped
+	if errors.As(err, &escaped) && strings.HasSuffix(full, escaped.Text) {
+		return Message(strings.TrimSuffix(full, escaped.Text)) + escaped.Text
+	}
+	var multiline Multiline
+	if !errors.As(err, &multiline) || !strings.HasSuffix(full, multiline.Error()) {
+		return Message(full)
+	}
+	lines := multiline.Lines()
+	texts := make([]string, len(lines))
+	for i, line := range lines {
+		texts[i] = Message(line)
+	}
+	return Message(strings.TrimSuffix(full, multiline.Error())) + strings.Join(texts, "\n")
+}
+
+// Message escapes the characters Invisible returns true for, and backslashes, as finding messages hold them
 func Message(s string) string {
 	return Escape(s, Invisible, "")
 }

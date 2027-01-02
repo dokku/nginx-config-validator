@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"path"
 	"strings"
+
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 )
 
 // Mode says how a path is compared with a directory
@@ -40,7 +42,7 @@ func (c Checker) Resolve(value string) (string, error) {
 		return path.Clean(value), nil
 	}
 	if c.Mode != Resolve {
-		return "", fmt.Errorf("unknown path mode %q", c.Mode)
+		return "", fmt.Errorf("unknown path mode %s", textescape.Quote(string(c.Mode)))
 	}
 
 	links, ok := c.FS.(fs.ReadLinkFS)

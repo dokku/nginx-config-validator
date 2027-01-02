@@ -9,6 +9,8 @@ import (
 
 	"github.com/dokku/nginx-config-validator/analysis"
 	"github.com/dokku/nginx-config-validator/rules"
+
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 )
 
 // upstreamDirectives are the directives that hand a request to an upstream, and set auto_redirect on a location whose
@@ -212,7 +214,7 @@ func (m *model) newServer(node *rules.Node, statements []*rules.Node, httpConf *
 			sawListen = true
 			addr, port, ok, err := parseListen(args[0])
 			if err != nil {
-				return nil, fmt.Errorf("%q line %d: %w", n.File, n.Line, err)
+				return nil, fmt.Errorf("%s line %d: %w", textescape.Quote(n.File), n.Line, err)
 			}
 			if !ok {
 				continue
@@ -280,14 +282,14 @@ func parseListen(value string) (addr netip.Addr, port int, ok bool, err error) {
 	if strings.HasPrefix(value, "[") {
 		end := strings.Index(value, "]")
 		if end < 0 {
-			return netip.Addr{}, 0, false, fmt.Errorf("cannot simulate listen %q", value)
+			return netip.Addr{}, 0, false, fmt.Errorf("cannot simulate listen %s", textescape.Quote(value))
 		}
 		host = value[1:end]
 		rest := value[end+1:]
 		if strings.HasPrefix(rest, ":") {
 			portText = rest[1:]
 		} else if rest != "" {
-			return netip.Addr{}, 0, false, fmt.Errorf("cannot simulate listen %q", value)
+			return netip.Addr{}, 0, false, fmt.Errorf("cannot simulate listen %s", textescape.Quote(value))
 		}
 	} else if i := strings.LastIndex(value, ":"); i >= 0 {
 		host, portText = value[:i], value[i+1:]
@@ -295,14 +297,14 @@ func parseListen(value string) (addr netip.Addr, port int, ok bool, err error) {
 
 	p, err := strconv.Atoi(portText)
 	if err != nil || p < 1 || p > 65535 {
-		return netip.Addr{}, 0, false, fmt.Errorf("cannot simulate listen %q", value)
+		return netip.Addr{}, 0, false, fmt.Errorf("cannot simulate listen %s", textescape.Quote(value))
 	}
 	if host == "*" {
 		return netip.IPv4Unspecified(), p, true, nil
 	}
 	a, err := netip.ParseAddr(host)
 	if err != nil {
-		return netip.Addr{}, 0, false, fmt.Errorf("cannot simulate listen %q: only IP addresses are supported, not host names", value)
+		return netip.Addr{}, 0, false, fmt.Errorf("cannot simulate listen %s: only IP addresses are supported, not host names", textescape.Quote(value))
 	}
 	return a.Unmap(), p, true, nil
 }
@@ -331,7 +333,7 @@ func (m *model) newLocation(srv *server, n *rules.Node, parent *location) (*loca
 		switch modifier {
 		case "=", "^~", "~", "~*":
 		default:
-			return nil, fmt.Errorf("%q line %d: invalid location modifier %q", n.File, n.Line, modifier)
+			return nil, fmt.Errorf("%s line %d: invalid location modifier %s", textescape.Quote(n.File), n.Line, textescape.Quote(modifier))
 		}
 	case 1:
 		name = args[0]
@@ -346,7 +348,7 @@ func (m *model) newLocation(srv *server, n *rules.Node, parent *location) (*loca
 			modifier, name = "~", name[1:]
 		}
 	default:
-		return nil, fmt.Errorf("%q line %d: location takes one or two arguments", n.File, n.Line)
+		return nil, fmt.Errorf("%s line %d: location takes one or two arguments", textescape.Quote(n.File), n.Line)
 	}
 
 	loc.name = name

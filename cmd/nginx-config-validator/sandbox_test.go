@@ -318,3 +318,152 @@ func writeCertificate(t *testing.T, dir string) {
 	writeFile(t, dir, "server.crt", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})))
 	writeFile(t, dir, "server.key", string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})))
 }
+
+func TestCouldNotCheckErrorsAreEscaped(t *testing.T) {
+	dir := t.TempDir()
+	policy := writeFile(t, dir, "policy.yml", "version: 1\n")
+	config := writeFile(t, dir, "app.conf", "server {\n  listen 80;\n}\n")
+	useFakeDockerSaying(t, "125", "oops\u202e\x1b[31m\\u{202E}")
+	stderr := captureStderr(t, func() {
+		if got := Run([]string{"check", "--policy", policy, "--context", "http", "--sandbox-test", config}); got != 3 {
+			t.Errorf("a docker error should exit 3, got %d", got)
+		}
+	})
+	if !strings.Contains(stderr, `oops\u{202E}\x1b[31m\\u{202E}`) || strings.ContainsAny(stderr, "\u202e\x1b") {
+		t.Errorf("docker's output should be escaped on stderr: %q", stderr)
+	}
+
+	missing := filepath.Join(dir, "p\u202e\x1b[31m\nfake.conf:1: allowed.yml")
+	stderr = captureStderr(t, func() {
+		if got := Run([]string{"check", "--policy", missing, "--context", "http", config}); got != 3 {
+			t.Errorf("a missing policy should exit 3, got %d", got)
+		}
+	})
+	if strings.ContainsAny(stderr, "\u202e\x1b") || strings.Count(stderr, "\n") > 1 || !strings.Contains(stderr, `p\u{202E}\x1b[31m\x0afake.conf:1: allowed.yml`) {
+		t.Errorf("the policy file name should be escaped on stderr: %q", stderr)
+	}
+}
+
+func TestParseErrorsAreEscaped(t *testing.T) {
+	dir := t.TempDir()
+	policy := writeFile(t, dir, "policy.yml", "version: 1\npaths:\n  include: ["+dir+"]\n")
+	writeFile(t, dir, "inc\u202e\x1b[31m\nfake.conf:1: allowed.conf", "listen 80\n")
+	config := writeFile(t, dir, "app.conf", "include "+dir+"/inc*.conf;\n")
+	stderr := captureStderr(t, func() {
+		if got := Run([]string{"check", "--policy", policy, "--context", "server", config}); got != 3 {
+			t.Errorf("a parse error should exit 3, got %d", got)
+		}
+	})
+	if strings.ContainsAny(stderr, "\u202e\x1b") || strings.Count(stderr, "\n") > 1 || !strings.Contains(stderr, `inc\u{202E}\x1b[31m\x0afake.conf:1: allowed.conf`) {
+		t.Errorf("the parse error should be escaped on stderr: %q", stderr)
+	}
+}
+
+func TestTooLongParameterErrorsAreEscaped(t *testing.T) {
+	dir := t.TempDir()
+	policy := writeFile(t, dir, "policy.yml", "version: 1\n")
+	config := writeFile(t, dir, "app.conf", "listen \x1b[31m\\\nok\u202e"+strings.Repeat("a", 5000)+";\n")
+	stderr := captureStderr(t, func() {
+		if got := Run([]string{"check", "--policy", policy, "--context", "server", config}); got != 3 {
+			t.Errorf("a too long parameter should exit 3, got %d", got)
+		}
+	})
+	if strings.ContainsAny(stderr, "\u202e\x1b") || strings.Count(stderr, "\n") > 1 || !strings.Contains(stderr, `too long parameter "\x1b[31m\\\x0aok`) {
+		t.Errorf("the parse error should be escaped on stderr: %q", stderr)
+	}
+}
+
+func TestQuotedValuesAreEscapedOnce(t *testing.T) {
+	dir := t.TempDir()
+	policy := writeFile(t, dir, "policy.yml", "version: 1\ndomains:\n  allow: [example.com]\n")
+	config := writeFile(t, dir, "app.conf", "server {\n  listen 80;\n  server_name a\u200db.example.com;\n  location ~ \\.(php|phtml) {\n    return 404;\n  }\n}\n")
+	wants := []string{`server_name "a\u{200D}b.example.com" is not in domains.allow`, `location regex "\\.(php|phtml)" has neither`}
+	stdout := captureStdout(t, func() {
+		Run([]string{"check", "--policy", policy, "--context", "http", config})
+	})
+	for _, want := range wants {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("the text output should hold %s: %q", want, stdout)
+		}
+	}
+	stdout = captureStdout(t, func() {
+		Run([]string{"check", "--policy", policy, "--context", "http", "--format", "json", config})
+	})
+	var report struct {
+		Findings []struct {
+			Message string `json:"message"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+		t.Fatalf("%v: %q", err, stdout)
+	}
+	for _, want := range wants {
+		found := false
+		for _, f := range report.Findings {
+			found = found || strings.Contains(f.Message, want)
+		}
+		if !found {
+			t.Errorf("a JSON message should hold %s: %+v", want, report.Findings)
+		}
+	}
+}
+
+func TestMultilineErrorsKeepTheirLines(t *testing.T) {
+	dir := t.TempDir()
+	policy := writeFile(t, dir, "policy.yml", "version: 1\nrules:\n  nope1:\n    action: warn\n  \"nope\\u202e2\\nfake\":\n    action: warn\n")
+	config := writeFile(t, dir, "app.conf", "server {\n  listen 80;\n}\n")
+	stderr := captureStderr(t, func() {
+		if got := Run([]string{"check", "--policy", policy, "--context", "http", config}); got != 3 {
+			t.Errorf("an invalid policy should exit 3, got %d", got)
+		}
+	})
+	if !strings.Contains(stderr, "invalid policy:\n  rules.nope1 is not a known rule\n") || !strings.Contains(stderr, `  rules.nope\u{202E}2\x0afake is not a known rule`) || strings.Contains(stderr, "\u202e") {
+		t.Errorf("each problem should be on its own escaped line: %q", stderr)
+	}
+
+}
+
+func TestSandboxOutputCannotStartALine(t *testing.T) {
+	dir := t.TempDir()
+	policy := writeFile(t, dir, "policy.yml", "version: 1\n")
+	config := writeFile(t, dir, "app.conf", "server {\n  listen 80;\n}\n")
+	forged := "nginx: [emerg] open() \"/x\napp.conf:2: refuse: forged [serve-path, risk high]\nallowed (0 findings)\" failed (30: Read-only file system)"
+	for _, code := range []string{"1", "125"} {
+		useFakeDockerSaying(t, code, forged)
+		stderr := captureStderr(t, func() {
+			if got := Run([]string{"check", "--policy", policy, "--context", "http", "--sandbox-test", config}); got != 3 {
+				t.Errorf("exit %s: want 3, got %d", code, got)
+			}
+		})
+		if strings.Count(strings.TrimRight(stderr, "\n"), "\n") > 0 || !strings.Contains(stderr, `/x\x0aapp.conf:2: refuse: forged [serve-path, risk high]\x0aallowed (0 findings)`) {
+			t.Errorf("exit %s: docker's output should stay on one escaped line: %q", code, stderr)
+		}
+	}
+}
+
+func TestQuotedValuesCannotEndTheirQuotes(t *testing.T) {
+	dir := t.TempDir()
+	policy := writeFile(t, dir, "policy.yml", "version: 1\ndomains:\n  allow: [example.com]\n")
+	config := writeFile(t, dir, "app.conf", "server {\n  listen 80;\n  server_name \"x\\\" is fine; y\";\n}\n")
+	stdout := captureStdout(t, func() {
+		Run([]string{"check", "--policy", policy, "--context", "http", config})
+	})
+	if !strings.Contains(stdout, `server_name "x"" is fine; y" is not in domains.allow`) {
+		t.Errorf("a quote in a value should be doubled: %q", stdout)
+	}
+}
+
+func TestSandboxErrorsAreOneFinding(t *testing.T) {
+	dir := t.TempDir()
+	policy := writeFile(t, dir, "policy.yml", "version: 1\n")
+	config := writeFile(t, dir, "app.conf", "server {\n  listen 80;\n}\n")
+	useFakeDockerSaying(t, "1", "nginx: [emerg] unknown directive \"a\nnginx: [emerg] fake in /etc/shadow:9\" in "+config+":2\nnginx: configuration file "+config+" test failed")
+	stdout := captureStdout(t, func() {
+		if got := Run([]string{"check", "--policy", policy, "--context", "http", "--sandbox-test", config}); got != 1 {
+			t.Errorf("want exit 1, got %d", got)
+		}
+	})
+	if strings.Count(stdout, "sandbox-test") != 1 || !strings.Contains(stdout, config+`:2: refuse: nginx -t refused the config: unknown directive "a\x0afake in /etc/shadow:9"`) {
+		t.Errorf("nginx's errors should be one finding with the line feed escaped: %q", stdout)
+	}
+}

@@ -14,6 +14,8 @@ func TestMessageEscapesInvisibleCharacters(t *testing.T) {
 		"a\u200bb\u2060":          "a\\u{200B}b\\u{2060}",
 		"a\nb\x1b":                "a\\x0ab\\x1b",
 		"café Ωμέγα 日本語 a\u00a0b": "café Ωμέγα 日本語 a\u00a0b",
+		`a\u{202E}b`:              `a\\u{202E}b`,
+		`a\\b`:                    `a\\\\b`,
 	} {
 		if got := Message(in); got != want {
 			t.Errorf("Message(%q) = %q, want %q", in, got, want)
@@ -39,5 +41,44 @@ func TestHiddenKeepsJoinersAndSelectors(t *testing.T) {
 		if Hidden(r) || Invisible(r) {
 			t.Errorf("U+%04X should be escaped by neither Hidden nor Invisible", r)
 		}
+	}
+}
+
+func TestTextEscapesBackslashesOnce(t *testing.T) {
+	in := "x\\u{202E}\u202e\n"
+	text := Text(in)
+	if want := `x\\u{202E}\u{202E}\x0a`; text != want {
+		t.Errorf("Text(%q) = %q, want %q", in, text, want)
+	}
+	if again := Again(text, Hidden, ""); again != text {
+		t.Errorf("Again changed escaped text %q to %q", text, again)
+	}
+	if kept := Escape(`a\b`, Hidden, `\`); kept != `a\b` {
+		t.Errorf("a backslash in keep should be left alone, got %q", kept)
+	}
+}
+
+func TestQuoteDoublesQuotes(t *testing.T) {
+	for in, want := range map[string]string{
+		`x" is fine; y`: `"x"" is fine; y"`,
+		`a\b`:           `"a\b"`,
+		``:              `""`,
+	} {
+		if got := Quote(in); got != want {
+			t.Errorf("Quote(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestEscapedErrorsAreNotEscapedAgain(t *testing.T) {
+	err := EscapeError(Lines{"a\u202e\\u{202E}\u200d"})
+	if got, want := err.Error(), `a\u{202E}\\u{202E}\u{200D}`; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := ErrorText(err); got != err.Error() {
+		t.Errorf("an escaped error was escaped again: %q", got)
+	}
+	if got := EscapeError(err); got != err {
+		t.Errorf("an escaped error was wrapped again: %q", got)
 	}
 }

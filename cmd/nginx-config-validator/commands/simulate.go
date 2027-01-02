@@ -171,7 +171,7 @@ func (c *SimulateCommand) run(ctx context.Context, arguments map[string]command.
 		if errors.Is(err, context.Canceled) {
 			return err
 		}
-		return couldNotCheck(err.Error(), nil)
+		return couldNotCheckFor(err)
 	}
 
 	if c.format == "json" {

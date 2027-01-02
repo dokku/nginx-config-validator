@@ -90,6 +90,25 @@ type Finding struct {
 	File    string        `json:"file"`
 	Line    int           `json:"line"`
 	DocsURL string        `json:"docs_url"`
+
+	// node is the statement the finding is about, when it was reported at one. Two statements can share a file and
+	// line, so findings are matched by their statement when they have one
+	node *Node
+}
+
+// place identifies where a finding is: its statement, or its file and line when it has none
+type place struct {
+	node *Node
+	file string
+	line int
+}
+
+// placeOf returns where a finding reported at a node, or at a file and line, is
+func placeOf(n *Node, file string, line int) place {
+	if n != nil {
+		return place{node: n}
+	}
+	return place{file: file, line: line}
 }
 
 // Node is a statement in the config tree, with included files expanded under their include directive
@@ -289,7 +308,12 @@ type Context struct {
 	// includePattern is the include glob pattern an include filter decides about, and once holds the findings reported
 	// for one, so each is reported once per include directive
 	includePattern string
-	once           map[string]bool
+	once           map[onceKey]bool
+}
+
+// quoted returns a value between double quotes for a finding message, leaving its escaping to the message
+func quoted(s string) string {
+	return textescape.Quote(s)
 }
 
 // NewContext returns a context for one check
@@ -315,23 +339,39 @@ func (c *Context) Use(rule Rule, action policy.Action) {
 	c.action = action
 }
 
+// onceKey identifies a finding of a rule about an include pattern, reported once per include directive. The directive
+// is known by its file and line, so one read twice, such as from a file included twice, is reported once, as are two
+// directives with the same pattern on one line, whose findings would be the same
+type onceKey struct {
+	rule    string
+	file    string
+	line    int
+	pattern string
+}
+
 // Report records a finding for the current rule at a node
 func (c *Context) Report(n *Node, format string, args ...any) {
 	file, line := c.Config.Entry, 0
 	if n != nil {
 		file, line = n.File, n.Line
 	}
-	c.ReportAt(file, line, format, args...)
+	c.report(n, file, line, format, args...)
 }
 
 // ReportAt records a finding for the current rule at a file and line. Characters that print as nothing or change how
 // text prints, such as joiners, variation selectors, bidi controls and control characters, are escaped in the message
 // (textescape.Message), so a value holding them does not look like one without them
 func (c *Context) ReportAt(file string, line int, format string, args ...any) {
+	c.report(nil, file, line, format, args...)
+}
+
+// report records a finding for the current rule at a file and line, and at the node there when there is one
+func (c *Context) report(n *Node, file string, line int, format string, args ...any) {
+	message := textescape.Message(fmt.Sprintf(format, args...))
 	if c.includePattern != "" {
-		key := fmt.Sprintf("%s\x00%s\x00%d\x00%s", c.rule.Meta().ID, file, line, c.includePattern)
+		key := onceKey{rule: c.rule.Meta().ID, file: file, line: line, pattern: c.includePattern}
 		if c.once == nil {
-			c.once = map[string]bool{}
+			c.once = map[onceKey]bool{}
 		}
 		if c.once[key] {
 			return
@@ -352,10 +392,11 @@ func (c *Context) ReportAt(file string, line int, format string, args ...any) {
 		RuleID:  meta.ID,
 		Risk:    meta.Risk,
 		Action:  c.action,
-		Message: textescape.Message(fmt.Sprintf(format, args...)),
+		Message: message,
 		File:    file,
 		Line:    line,
 		DocsURL: meta.DocsURL(),
+		node:    n,
 	}
 	if full {
 		c.dropped++
@@ -487,8 +528,8 @@ func (c *Context) DroppedRefusals() int {
 // actionRank orders actions by strictness
 var actionRank = map[policy.Action]int{policy.ActionOff: 0, policy.ActionWarn: 1, policy.ActionRefuse: 2}
 
-// DropSuperseded removes findings of rules that declare SupersededBy when a rule they name reported the same file and
-// line with an action at least as strict
+// DropSuperseded removes findings of rules that declare SupersededBy when a rule they name reported the same statement,
+// or the same file and line for findings without one, with an action at least as strict
 func DropSuperseded(findings []Finding, catalog []Rule) []Finding {
 	superseded := map[string][]string{}
 	for _, rule := range catalog {
@@ -499,9 +540,13 @@ func DropSuperseded(findings []Finding, catalog []Rule) []Finding {
 	if len(superseded) == 0 {
 		return findings
 	}
-	at := map[string]int{}
+	type ruleAt struct {
+		where place
+		rule  string
+	}
+	at := map[ruleAt]int{}
 	for _, f := range findings {
-		key := fmt.Sprintf("%s\x00%d\x00%s", f.File, f.Line, f.RuleID)
+		key := ruleAt{placeOf(f.node, f.File, f.Line), f.RuleID}
 		if rank, ok := at[key]; !ok || actionRank[f.Action] > rank {
 			at[key] = actionRank[f.Action]
 		}
@@ -510,7 +555,7 @@ func DropSuperseded(findings []Finding, catalog []Rule) []Finding {
 	for _, f := range findings {
 		drop := false
 		for _, id := range superseded[f.RuleID] {
-			if rank, ok := at[fmt.Sprintf("%s\x00%d\x00%s", f.File, f.Line, id)]; ok && rank >= actionRank[f.Action] {
+			if rank, ok := at[ruleAt{placeOf(f.node, f.File, f.Line), id}]; ok && rank >= actionRank[f.Action] {
 				drop = true
 			}
 		}
@@ -574,7 +619,7 @@ func ValidatePolicy(p *policy.Policy, catalog []Rule) error {
 	}
 
 	if len(errs) > 0 {
-		return fmt.Errorf("invalid policy:\n  %s", strings.Join(errs, "\n  "))
+		return invalidPolicy(errs)
 	}
 	return nil
 }
@@ -602,7 +647,7 @@ func checkOptionValue(option Option, value any) error {
 				if s, ok := entry.(string); !ok || !strings.HasPrefix(s, "/") {
 					return fmt.Errorf("entries must be absolute paths, got %v", entry)
 				} else if policy.RootDir(s) {
-					return fmt.Errorf("entries may not be the root directory, which would allow files anywhere, got %q", s)
+					return fmt.Errorf("entries may not be the root directory, which would allow files anywhere, got %s", textescape.Quote(s))
 				}
 			}
 		}
@@ -617,11 +662,20 @@ func checkOptionValue(option Option, value any) error {
 				return nil
 			}
 		}
-		return fmt.Errorf("must be one of %s, got %q", strings.Join(option.Values, ", "), s)
+		return fmt.Errorf("must be one of %s, got %s", strings.Join(option.Values, ", "), textescape.Quote(s))
 	default:
 		if _, ok := value.(string); !ok {
 			return fmt.Errorf("must be a string")
 		}
 		return nil
 	}
+}
+
+// invalidPolicy returns an error listing a policy's problems, one per line
+func invalidPolicy(problems []string) error {
+	lines := textescape.Lines{"invalid policy:"}
+	for _, problem := range problems {
+		lines = append(lines, "  "+problem)
+	}
+	return lines
 }

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/dokku/nginx-config-validator/directives"
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 )
 
 // Class is how a variable may be used in a path
@@ -172,7 +173,7 @@ func (a *Analysis) AddRegex(pattern string, caseless bool) {
 	groups, ok := RegexGroups(pattern, caseless)
 	if !ok {
 		if a.unreadable == "" {
-			a.unreadable = fmt.Sprintf("the regex %q cannot be parsed, so its groups cannot be counted", pattern)
+			a.unreadable = fmt.Sprintf("the regex %s cannot be parsed, so its groups cannot be counted", textescape.Quote(pattern))
 		}
 		return
 	}
@@ -204,9 +205,9 @@ func (a *Analysis) AddServerName(value string) {
 	}
 	switch {
 	case strings.Contains(value, "/"):
-		a.hostProblem = fmt.Sprintf("the server name %q holds a /, and $host holds the server name for requests without a Host header", value)
+		a.hostProblem = fmt.Sprintf("the server name %s holds a /, and $host holds the server name for requests without a Host header", textescape.Quote(value))
 	case name == "." || name == "..":
-		a.hostProblem = fmt.Sprintf("the server name %q is a dot segment, and $host holds the server name for requests without a Host header", value)
+		a.hostProblem = fmt.Sprintf("the server name %s is a dot segment, and $host holds the server name for requests without a Host header", textescape.Quote(value))
 	}
 }
 
@@ -216,7 +217,7 @@ func (a *Analysis) AddFastcgiSplit(pattern string) {
 		return
 	}
 	if problem := FastcgiSplitProblem(pattern); problem != "" {
-		a.fastcgiProblem = fmt.Sprintf("the fastcgi_split_path_info regex %q %s", pattern, problem)
+		a.fastcgiProblem = fmt.Sprintf("the fastcgi_split_path_info regex %s %s", textescape.Quote(pattern), problem)
 		return
 	}
 	if FastcgiScriptNameCanBeEmpty(pattern) {

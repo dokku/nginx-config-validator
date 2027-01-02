@@ -120,7 +120,7 @@ func (c *LSPCommand) run(ctx context.Context) error {
 	defer f.Close()
 	p, err := validator.LoadPolicy(f)
 	if err != nil {
-		return couldNotCheck(err.Error(), nil)
+		return couldNotCheckFor(err)
 	}
 
 	stdin, stdout := c.stdin, c.stdout

@@ -36,7 +36,7 @@ var sharedVariableDefinition = rule{
 		}
 		for _, regex := range sharedRegexes(c, n) {
 			for _, name := range groupNames(regex) {
-				checkSharedName(c, n, fmt.Sprintf("the regex %q names the capture", regex), name, false)
+				checkSharedName(c, n, fmt.Sprintf("the regex %s names the capture", quoted(regex)), name, false)
 			}
 		}
 		if n.InValueBlock && !isGeoip2Entry(n) {
@@ -61,7 +61,7 @@ func checkSharedName(c *Context, n *Node, subject string, name string, builtinOn
 	}
 	prefix := strings.TrimPrefix(c.Option("prefix"), "$")
 	if prefix != "" && !strings.HasPrefix(strings.ToLower(name), strings.ToLower(prefix)) {
-		c.Report(n, "%s $%s for every server in the http block, and the name does not start with %q in rules.shared-variable-definition.prefix", subject, name, prefix)
+		c.Report(n, "%s $%s for every server in the http block, and the name does not start with %s in rules.shared-variable-definition.prefix", subject, name, quoted(prefix))
 	}
 }
 

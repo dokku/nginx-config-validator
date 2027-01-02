@@ -168,3 +168,26 @@ func TestValidatePolicyRuntimeDirs(t *testing.T) {
 		}
 	}
 }
+
+func TestDropSupersededMatchesStatementsNotLines(t *testing.T) {
+	first := NewNode(statement("alias", "/srv/a"), nil, false, false)
+	second := NewNode(statement("alias", "/srv/b/"), nil, false, false)
+	at := func(id string, n *Node) Finding {
+		return Finding{RuleID: id, Action: policy.ActionRefuse, File: "/a.conf", Line: 1, node: n}
+	}
+	kept := DropSuperseded([]Finding{at("alias-prefix-slash-mismatch", first), at("alias-traversal", second)}, Catalog())
+	if len(kept) != 2 {
+		t.Errorf("a finding on another statement of the same line was dropped: %+v", kept)
+	}
+	kept = DropSuperseded([]Finding{at("alias-prefix-slash-mismatch", second), at("alias-traversal", second)}, Catalog())
+	if len(kept) != 1 || kept[0].RuleID != "alias-prefix-slash-mismatch" {
+		t.Errorf("a superseded finding on the same statement was kept: %+v", kept)
+	}
+	lines := DropSuperseded([]Finding{
+		{RuleID: "alias-prefix-slash-mismatch", Action: policy.ActionRefuse, File: "/a.conf", Line: 1},
+		{RuleID: "alias-traversal", Action: policy.ActionRefuse, File: "/a.conf", Line: 1},
+	}, Catalog())
+	if len(lines) != 1 {
+		t.Errorf("findings without a statement should still be matched by file and line: %+v", lines)
+	}
+}

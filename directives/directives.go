@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 )
 
 // Definition is one ngx_command_t entry: a directive as one module defines it
@@ -158,7 +160,7 @@ func ParseVersion(value string) ([]int, error) {
 	for i, part := range parts {
 		n, err := strconv.Atoi(part)
 		if err != nil || n < 0 {
-			return nil, fmt.Errorf("invalid version %q", value)
+			return nil, fmt.Errorf("invalid version %s", textescape.Quote(value))
 		}
 		version[i] = n
 	}

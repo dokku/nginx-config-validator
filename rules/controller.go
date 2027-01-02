@@ -2,7 +2,6 @@ package rules
 
 import (
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/dokku/nginx-config-validator/directives"
@@ -91,7 +90,7 @@ var valueBlocklist = rule{
 			raw, value := toLower(token.Raw), toLower(token.Value)
 			for _, word := range words {
 				if strings.Contains(raw, word.lower) || strings.Contains(value, word.lower) {
-					c.Report(n, "%s parameter %s contains %q from rules.value-blocklist.words", n.Name(), quoteValue(token.Value), word.written)
+					c.Report(n, "%s parameter %s contains %s from rules.value-blocklist.words", n.Name(), quoteValue(token.Value), quoted(word.written))
 					return
 				}
 			}
@@ -260,7 +259,7 @@ var moduleNotAllowed = rule{
 // quoteValue returns a value for a message, quoted when it holds spaces, quotes or control characters
 func quoteValue(value string) string {
 	if value == "" || strings.ContainsAny(value, " \t\r\n\"'\\;{}") {
-		return strconv.Quote(value)
+		return quoted(value)
 	}
 	return value
 }

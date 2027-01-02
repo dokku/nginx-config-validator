@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 )
 
 // RunTimeout is how long nginx -t may run, pull excluded, before its container is killed
@@ -108,62 +110,117 @@ type Message struct {
 	Line int
 }
 
-// messagePattern matches an error line of nginx, such as nginx: [emerg] unknown directive "x" in /etc/a.conf:3
-var messagePattern = regexp.MustCompile(`^nginx: \[(emerg|alert|crit|error|warn)\] (.*?)(?: in (/.*):([0-9]+))?$`)
+// messagePattern matches an error of nginx, such as nginx: [emerg] unknown directive "x" in /etc/a.conf:3, which can
+// span lines when it echoes config text holding a line feed. The text is matched greedily, so the location is taken
+// from the last " in /file:N", which is the one nginx adds
+var messagePattern = regexp.MustCompile(`(?s)^nginx: \[(emerg|alert|crit|error|warn)\] (?:(.*) in (/.*):([0-9]+)|(.*))$`)
 
-// Messages returns the errors nginx -t printed, one per line, with the wrapper config's path replaced by the entry's.
-// Warnings are left out, since nginx -t passes a config it only warns about. Output with no error line is returned as
-// one message, made of the lines that are not warnings, or of the warnings when there is nothing else.
+// Messages returns the error nginx -t printed as one message, with the wrapper config's path replaced by the entry's.
+// nginx -t stops at its first error, but it echoes config text in its messages as written, so a line feed in the
+// config can split an error over lines and make some of them look like errors of their own. A line that does not
+// start with nginx: [ belongs to the error before it. The message holds the errors from the first one that is not a
+// warning to the end, joined with line feeds, which the finding escapes as \x0a, and leaves warnings out, since
+// nginx -t passes a config it only warns about. It is placed where the last error says, warning or not, since nginx
+// ends the real error with its location on the last line before its closing line. Output with no error is returned
+// as one message, made of the lines that are not warnings, or of the warnings when there is nothing else.
 func (r *Result) Messages(entry string) []Message {
-	messages := []Message{}
-	other := []string{}
-	warnings := []string{}
-	for _, line := range strings.Split(r.Output, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || (r.Wrapper != "" && strings.Contains(line, "configuration file "+r.Wrapper)) {
-			continue
+	lines := strings.Split(strings.TrimRight(r.Output, "\n"), "\n")
+	for len(lines) > 0 && closingLine(strings.TrimSpace(lines[len(lines)-1])) {
+		lines = lines[:len(lines)-1]
+	}
+	errs := []string{}
+	for _, line := range lines {
+		line = strings.TrimRight(line, "\r")
+		switch {
+		case strings.HasPrefix(line, "nginx: ["):
+			errs = append(errs, line)
+		case len(errs) > 0:
+			errs[len(errs)-1] += "\n" + line
 		}
-		match := messagePattern.FindStringSubmatch(line)
-		if match == nil {
-			other = append(other, line)
-			continue
+	}
+	first := -1
+	for i, text := range errs {
+		if match := messagePattern.FindStringSubmatch(text); match != nil && match[1] != "warn" {
+			first = i
+			break
 		}
-		if match[1] == "warn" {
-			warnings = append(warnings, line)
-			continue
+	}
+	if first >= 0 {
+		texts := []string{}
+		message := Message{File: entry}
+		for _, text := range errs[first:] {
+			match := messagePattern.FindStringSubmatch(text)
+			if match == nil {
+				texts = append(texts, text)
+				continue
+			}
+			message.File, message.Line = entry, 0
+			text := match[2]
+			if match[3] == "" {
+				text = match[5]
+			}
+			if match[1] != "warn" {
+				texts = append(texts, text)
+			}
+			if match[3] != "" && match[3] != r.Wrapper {
+				message.File = match[3]
+				message.Line, _ = strconv.Atoi(match[4])
+			}
 		}
-		message := Message{Text: match[2], File: entry}
-		if match[3] != "" && match[3] != r.Wrapper {
-			message.File = match[3]
-			message.Line, _ = strconv.Atoi(match[4])
-		}
+		message.Text = strings.Join(texts, "\n")
 		if r.Wrapper != "" {
 			message.Text = strings.ReplaceAll(message.Text, r.Wrapper, "the wrapper config")
 		}
-		messages = append(messages, message)
+		return []Message{message}
 	}
-	if len(messages) == 0 {
-		if len(other) == 0 {
-			other = warnings
+	other := []string{}
+	warnings := []string{}
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
 		}
-		messages = append(messages, Message{Text: strings.Join(other, "; "), File: entry})
+		if match := messagePattern.FindStringSubmatch(line); match != nil {
+			warnings = append(warnings, line)
+			continue
+		}
+		other = append(other, line)
 	}
-	return messages
+	if len(other) == 0 {
+		other = warnings
+	}
+	return []Message{{Text: strings.Join(other, "; "), File: entry}}
+}
+
+// closingPattern matches a line nginx -t ends its output with, saying whether the config passed. It must match the
+// whole line, since config text can make nginx print a line that starts the same way and ends with its location
+var closingPattern = regexp.MustCompile(`^nginx: (the )?configuration file .* (syntax is ok|test is successful|test failed)$`)
+
+// closingLine returns whether a line is one nginx -t ends its output with
+func closingLine(line string) bool {
+	return closingPattern.MatchString(line)
 }
 
 // CouldNotRun is an error that means nginx -t did not get to judge the config: docker is missing, the image could
 // not be pulled or built, docker failed, or the run timed out
 type CouldNotRun struct {
 	Message string
-	Err     error
+	// Output is what docker or nginx printed, when the error holds it
+	Output string
+	Err    error
 }
 
-// Error returns the message
+// Error returns the message, then the output and the cause when there are any. The output is not split into lines:
+// nginx echoes config text in it as written, so a line feed there may come from the config
 func (e *CouldNotRun) Error() string {
-	if e.Err != nil {
-		return e.Message + ": " + e.Err.Error()
+	text := e.Message
+	if e.Output != "" {
+		text += ": " + e.Output
 	}
-	return e.Message
+	if e.Err != nil {
+		text += ": " + e.Err.Error()
+	}
+	return text
 }
 
 // Unwrap returns the cause
@@ -186,7 +243,7 @@ func DefaultImage(nginxMax string) string {
 func DistroDockerfile(distro string) (string, string, error) {
 	match := distroPattern.FindStringSubmatch(distro)
 	if match == nil {
-		return "", "", fmt.Errorf("no sandbox image for nginx.distro %q, pass --image", distro)
+		return "", "", fmt.Errorf("no sandbox image for nginx.distro %s, pass --image", textescape.Quote(distro))
 	}
 	dockerfile := fmt.Sprintf("FROM %s:%s\nRUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nginx && rm -rf /var/lib/apt/lists/*\n", match[1], match[2])
 	sum := sha256.Sum256([]byte(dockerfile))
@@ -211,7 +268,7 @@ func Wrapper(contextName string, entry string) (string, error) {
 	case "stream.server":
 		return fmt.Sprintf("events {}\nstream {\n  server {\n    %s\n    %s\n  }\n}\n", listen, include), nil
 	}
-	return "", fmt.Errorf("unknown context %q", contextName)
+	return "", fmt.Errorf("unknown context %s", textescape.Quote(contextName))
 }
 
 // quote returns a path as an nginx string
@@ -324,7 +381,7 @@ func mountSpec(fields ...string) (string, error) {
 	for i, field := range fields {
 		for _, r := range field {
 			if r < 0x20 || r == 0x7f {
-				return "", &CouldNotRun{Message: fmt.Sprintf("unable to mount %q: it holds a control character", field)}
+				return "", &CouldNotRun{Message: fmt.Sprintf("unable to mount %s: it holds a control character", textescape.Quote(field))}
 			}
 		}
 		if strings.ContainsAny(field, `,"`) {
@@ -338,7 +395,7 @@ func mountSpec(fields ...string) (string, error) {
 // CheckImage returns an error for an image name docker would read as a flag
 func CheckImage(image string) error {
 	if image == "" || strings.HasPrefix(image, "-") {
-		return &CouldNotRun{Message: fmt.Sprintf("invalid image %q", image)}
+		return &CouldNotRun{Message: fmt.Sprintf("invalid image %s", textescape.Quote(image))}
 	}
 	return nil
 }
@@ -364,7 +421,7 @@ func (o Options) BuildDirs(ctx context.Context) ([]string, error) {
 		"--security-opt", "no-new-privileges", "--pids-limit", "64", "--memory", "256m",
 		"--entrypoint", "nginx", "--", o.Image, "-V").CombinedOutput()
 	if err != nil {
-		return nil, &CouldNotRun{Message: "unable to read the build paths of " + o.Image + ": " + strings.TrimSpace(string(out)), Err: err}
+		return nil, &CouldNotRun{Message: "unable to read the build paths of " + o.Image, Output: strings.TrimSpace(string(out)), Err: err}
 	}
 	return buildDirs(string(out)), nil
 }
@@ -507,14 +564,14 @@ func (o Options) Prepare(ctx context.Context, distro string) error {
 			cmd := exec.CommandContext(ctx, docker, "build", "--quiet", "--tag", tag, "-")
 			cmd.Stdin = strings.NewReader(dockerfile)
 			if out, err := cmd.CombinedOutput(); err != nil {
-				return &CouldNotRun{Message: "unable to build the image " + tag + ": " + strings.TrimSpace(string(out)), Err: err}
+				return &CouldNotRun{Message: "unable to build the image " + tag, Output: strings.TrimSpace(string(out)), Err: err}
 			}
 			return nil
 		}
 	}
 
 	if out, err := exec.CommandContext(ctx, docker, "pull", "--quiet", "--", o.Image).CombinedOutput(); err != nil {
-		return &CouldNotRun{Message: "unable to pull the image " + o.Image + ": " + strings.TrimSpace(string(out)), Err: err}
+		return &CouldNotRun{Message: "unable to pull the image " + o.Image, Output: strings.TrimSpace(string(out)), Err: err}
 	}
 	return nil
 }
@@ -527,7 +584,7 @@ func (o Options) Run(ctx context.Context) (*Result, error) {
 		return nil, &CouldNotRun{Message: "docker is not installed", Err: err}
 	}
 	if o.Network != "bridge" && o.Network != "none" {
-		return nil, &CouldNotRun{Message: fmt.Sprintf("unknown network %q, expected bridge or none", o.Network)}
+		return nil, &CouldNotRun{Message: fmt.Sprintf("unknown network %s, expected bridge or none", textescape.Quote(o.Network))}
 	}
 
 	wrapper, err := Wrapper(o.Context, o.Entry)
@@ -581,10 +638,10 @@ func (o Options) Run(ctx context.Context) (*Result, error) {
 	}
 	switch code := exit.ExitCode(); {
 	case code == 124 || code == 137 || code >= 125 || code < 0:
-		return nil, &CouldNotRun{Message: fmt.Sprintf("docker exited %d: %s", code, output)}
+		return nil, &CouldNotRun{Message: fmt.Sprintf("docker exited %d", code), Output: output}
 	}
 	if strings.Contains(output, "Read-only file system") {
-		return nil, &CouldNotRun{Message: "nginx -t tried to write outside the sandbox's writable directories: " + output}
+		return nil, &CouldNotRun{Message: "nginx -t tried to write outside the sandbox's writable directories", Output: output}
 	}
 	return &Result{Passed: false, Output: output, Wrapper: wrapperPath}, nil
 }
