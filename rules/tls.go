@@ -76,8 +76,12 @@ var tlsFloor = rule{
 				if weak := weakCiphers(arg); len(weak) > 0 {
 					c.Report(n, "%s %s enables %s; exclude them with !, or set rules.tls-floor.action to off to allow it", name, quoteValue(arg), strings.Join(weak, ", "))
 				}
-				if bad := badCipherCommands(arg); len(bad) > 0 {
-					c.Report(n, "%s %s sets %s, which can let OpenSSL use ciphers and keys below its default security level; remove it or use @SECLEVEL=1 or higher, or set rules.tls-floor.action to off to allow it", name, quoteValue(arg), strings.Join(bad, ", "))
+				levels, others := badCipherCommands(arg)
+				if len(levels) > 0 {
+					c.Report(n, "%s %s sets %s, which can let OpenSSL use ciphers and keys below its default security level; remove it or use @SECLEVEL=1 or higher, or set rules.tls-floor.action to off to allow it", name, quoteValue(arg), strings.Join(levels, ", "))
+				}
+				if len(others) > 0 {
+					c.Report(n, "%s %s sets %s, which is not an OpenSSL command tls-floor allows; remove it or write @STRENGTH or @SECLEVEL=1 to @SECLEVEL=5 exactly so, or set rules.tls-floor.action to off to allow it", name, quoteValue(arg), strings.Join(others, ", "))
 				}
 			}
 		case slices.Contains(confCommandDirectives, name):
@@ -392,21 +396,30 @@ func cipherElements(list string) ([]string, []string) {
 
 // badCipherCommands returns the commands of a cipher list tls-floor refuses, each with its @: every command but
 // STRENGTH and SECLEVEL=1 to SECLEVEL=5 written exactly so, since OpenSSL releases differ in how they read anything
-// else after SECLEVEL=, and SECLEVEL=0 lets OpenSSL use every cipher it was built with.
-func badCipherCommands(list string) []string {
+// else after SECLEVEL=, and SECLEVEL=0 lets OpenSSL use every cipher it was built with. levels are the SECLEVEL=
+// commands and others the rest.
+func badCipherCommands(list string) (levels []string, others []string) {
 	_, commands := cipherElements(list)
-	bad := []string{}
 	for _, command := range commands {
 		if command == "STRENGTH" {
 			continue
 		}
-		if level, ok := strings.CutPrefix(command, "SECLEVEL="); ok && len(level) == 1 && level[0] >= '1' && level[0] <= '5' {
+		level, ok := strings.CutPrefix(command, "SECLEVEL=")
+		if ok && len(level) == 1 && level[0] >= '1' && level[0] <= '5' {
 			continue
 		}
-		bad = append(bad, "@"+command)
+		if ok {
+			levels = append(levels, "@"+command)
+		} else {
+			others = append(others, "@"+command)
+		}
 	}
-	return bad
+	return levels, others
 }
+
+// notAliases are the weak names that are only parts of cipher names, not OpenSSL aliases, so a ! before them removes
+// nothing
+var notAliases = map[string]bool{"anon": true}
 
 // killCovers are the names a name after ! also removes, since OpenSSL's alias for it holds their ciphers
 var killCovers = map[string][]string{
@@ -420,12 +433,13 @@ var killCovers = map[string][]string{
 // DES-CBC3-SHA and TLS_RSA_WITH_3DES_EDE_CBC_SHA. A DES part of a name that also holds CBC3, EDE or 3DES is 3DES.
 // Elements starting with ! or - remove ciphers, and + moves them, so none of them enables anything. A name after ! can
 // never be enabled again, wherever it appears, and !aNULL also removes ADH, AECDH and anon; OpenSSL matches those
-// names with case, so !rc4 removes nothing. Enabling names are matched without case, which only refuses more.
+// names with case, so !rc4 removes nothing, and anon is no alias, so !anon removes nothing either. Enabling names are
+// matched without case, which only refuses more.
 func weakCiphers(list string) []string {
 	elements, _ := cipherElements(list)
 	killed := map[string]bool{}
 	for _, element := range elements {
-		if name, ok := strings.CutPrefix(element, "!"); ok {
+		if name, ok := strings.CutPrefix(element, "!"); ok && !notAliases[name] {
 			killed[name] = true
 			for _, covered := range killCovers[name] {
 				killed[covered] = true

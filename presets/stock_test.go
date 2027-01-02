@@ -117,13 +117,20 @@ func TestStrictChecksUpstreamsAndResolvers(t *testing.T) {
 		{"upstream defined here", "upstream app {\n  server 203.0.113.5;\n}\nserver {\n  location / {\n    proxy_pass http://app;\n  }\n}\n", true},
 		{"unlisted host name", "server {\n  location / {\n    proxy_pass http://api.example.com;\n  }\n}\n", false},
 		{"resolver", "resolver 1.1.1.1;\n", false},
+		{"https public address with certificate checks", "server {\n  location / {\n    proxy_pass https://203.0.113.5;\n    proxy_ssl_verify on;\n    proxy_ssl_trusted_certificate {dir}/ca.crt;\n  }\n}\n", true},
+		{"https public address without certificate checks", "server {\n  location / {\n    proxy_pass https://203.0.113.5;\n  }\n}\n", false},
 	} {
 		for _, name := range []string{"standard", "strict"} {
 			t.Run(name+" "+tc.name, func(t *testing.T) {
+				dir := t.TempDir()
 				p, _ := presets.Named(name)
+				p.Paths.Read = []string{dir}
 				want := tc.allowed || name == "standard"
-				entry := filepath.Join(t.TempDir(), "nginx.conf")
-				if err := os.WriteFile(entry, []byte(tc.config), 0o644); err != nil {
+				entry := filepath.Join(dir, "nginx.conf")
+				if err := os.WriteFile(filepath.Join(dir, "ca.crt"), []byte("ca\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(entry, []byte(strings.ReplaceAll(tc.config, "{dir}", dir)), 0o644); err != nil {
 					t.Fatal(err)
 				}
 				report, err := validator.Check(context.Background(), validator.Input{FS: os.DirFS("/"), Entry: entry, Context: "http", ConfRoot: filepath.Dir(entry)}, p)

@@ -96,6 +96,7 @@ func (s argsCompare) compare(n *rules.Node, when string) {
 func TestRulesLeaveStatementArgumentsUnchanged(t *testing.T) {
 	inputs := map[string]string{
 		"many directives": `
+client_max_body_size 1m;
 map $uri $mapped { default 0; ~^/(?<name>[a-z]+)$ $name; }
 server {
   listen 80 default_server;
