@@ -55,12 +55,12 @@ func TestIncludeGlobsNeverNameTheFilesTheyMatch(t *testing.T) {
 	e.symlink(t, "{outside}/elsewhere/secret-name.conf", "{confd}/secret-name-link.conf")
 
 	for pattern, want := range map[string]string{
-		"{confd}/link/*":               "include pattern {confd}/link/* lists a directory outside the allowed include directories",
-		"{confd}/lin*/*":               "include pattern {confd}/lin*/* lists a directory outside the allowed include directories",
-		"{base}/home/*/nginx.conf.d/*": "include pattern {base}/home/*/nginx.conf.d/* lists a directory outside the allowed include directories",
-		"{outside}/*/*.conf":           "include pattern {outside}/*/*.conf lists a directory outside the allowed include directories",
-		"{confd}/*.conf":               "a file matched by include pattern {confd}/*.conf is not in an allowed directory",
-		"/*/*":                         "include pattern /*/* lists a directory outside the allowed include directories",
+		"{confd}/link/*":               "include pattern {confd}/link/* lists a directory outside paths.include",
+		"{confd}/lin*/*":               "include pattern {confd}/lin*/* lists a directory outside paths.include",
+		"{base}/home/*/nginx.conf.d/*": "include pattern {base}/home/*/nginx.conf.d/* lists a directory outside paths.include",
+		"{outside}/*/*.conf":           "include pattern {outside}/*/*.conf lists a directory outside paths.include",
+		"{confd}/*.conf":               "a file matched by include pattern {confd}/*.conf is outside paths.include",
+		"/*/*":                         "include pattern /*/* lists a directory outside paths.include",
 	} {
 		report, err := e.check(t, e.app(true, false), "http", "server { include "+pattern+"; }")
 		if err != nil {
@@ -253,7 +253,7 @@ func TestIncludeGlobIsCheckedAgainWhereItListed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := e.expand("include pattern {confd}/sub/*.conf lists a directory outside the allowed include directories")
+	want := e.expand("include pattern {confd}/sub/*.conf lists a directory outside paths.include")
 	if messages := includeFindings(report); report.Allowed || len(messages) != 1 || messages[0] != want {
 		t.Fatalf("a directory listed outside the include directories was allowed: %q", messages)
 	}
@@ -297,5 +297,33 @@ func TestIncludeGlobOutsideTheRootFailsTheCheck(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), "include pattern /etc/nginx/conf.d/*.conf lists a directory outside the root of the filesystem") || strings.Contains(err.Error(), base) {
 		t.Fatalf("an include glob listing a directory outside the root should fail the check without naming host paths, got %v %s", err, describe(report))
+	}
+}
+
+func TestIncludeGlobMessagesForRelativePatterns(t *testing.T) {
+	e := newDokkuEnv(t)
+	e.symlink(t, "{outside}", "{conf}/ext")
+	report, err := e.check(t, e.app(true, false), "http", "server { include ext/*; }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := e.expand("include pattern ext/*, read from the conf root {conf}, lists a directory outside paths.include")
+	if messages := includeFindings(report); report.Allowed || len(messages) != 1 || messages[0] != want {
+		t.Fatalf("got %q, want the one refusal %q", messages, want)
+	}
+}
+
+func TestIncludeGlobWithAMiddleWildcardChecksEverySibling(t *testing.T) {
+	e := newDokkuEnv(t)
+	e.write(t, "{confd}/a/site.conf", "add_header X 1;\n")
+	e.write(t, "{outside}/file.conf", "add_header X 1;\n")
+	e.symlink(t, "{outside}/file.conf", "{confd}/link")
+	report, err := e.check(t, e.app(true, false), "http", "server { include {confd}/*/site.conf; }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := e.expand("include pattern {confd}/*/site.conf lists a directory outside paths.include")
+	if messages := includeFindings(report); report.Allowed || len(messages) != 1 || messages[0] != want {
+		t.Fatalf("a sibling symlink to a file outside paths.include should refuse the include: got %q, want %q", messages, want)
 	}
 }
