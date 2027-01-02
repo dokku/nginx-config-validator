@@ -100,6 +100,16 @@ limits:
 	}
 }
 
+func TestLoadResolverCIDRs(t *testing.T) {
+	p, err := Load(strings.NewReader("version: 1\nupstreams:\n  resolvers: [127.0.0.53, 0.0.0.0/0, \"::/0\"]\n"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(p.Upstreams.Resolvers) != 3 {
+		t.Errorf("resolvers not read: %#v", p.Upstreams)
+	}
+}
+
 func TestLoadJSON(t *testing.T) {
 	p, err := Load(strings.NewReader(`{"version": 1, "paths": {"serve": ["/srv"]}, "rules": {"serve-path": {"mode": "paths"}}}`))
 	if err != nil {
@@ -134,6 +144,7 @@ func TestLoadRefusesInvalidPolicies(t *testing.T) {
 		"bad action":             "version: 1\nrules:\n  serve-path: {action: block}\n",
 		"bad CIDR":               "version: 1\nupstreams:\n  allow: [10.0.0.0]\n",
 		"bad hostnames mode":     "version: 1\nupstreams:\n  hostnames: some\n",
+		"resolver host name":     "version: 1\nupstreams:\n  resolvers: [dns.example.com]\n",
 		"bad tls":                "version: 1\ntls:\n  min: TLSv2\n",
 		"bad port":               "version: 1\nlisten:\n  ports: [0]\n",
 		"bad tls port":           "version: 1\nlisten:\n  tls_ports: [65536]\n",

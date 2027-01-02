@@ -403,8 +403,10 @@ func (p *Policy) Validate() error {
 			add("upstreams.hostnames must be allow, deny or list, got %q", p.Upstreams.Hostnames)
 		}
 		for _, resolver := range p.Upstreams.Resolvers {
-			if _, err := netip.ParseAddr(resolver); err != nil {
-				add("upstreams.resolvers entries must be IP addresses, got %q", resolver)
+			_, errAddr := netip.ParseAddr(resolver)
+			_, errPrefix := netip.ParsePrefix(resolver)
+			if errAddr != nil && errPrefix != nil {
+				add("upstreams.resolvers entries must be IP addresses or CIDRs, got %q", resolver)
 			}
 		}
 	}

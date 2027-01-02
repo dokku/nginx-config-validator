@@ -105,6 +105,8 @@ func Standard() *policy.Policy {
 			"fragment-context":            refuse(nil),
 			"unknown-directive":           {Action: policy.ActionWarn},
 			"module-not-allowed":          refuse(nil),
+			"upstream-destination":        {Action: policy.ActionOff},
+			"resolver-not-allowed":        {Action: policy.ActionOff},
 		},
 	}
 	for _, id := range rules.GixyRules {
@@ -114,8 +116,9 @@ func Standard() *policy.Policy {
 }
 
 // Strict returns the strict policy: the standard policy with autoindex, captures in log paths, location paths
-// outside a plain charset, control characters and unknown directives refused, Lua and njs denied, and max_risk low,
-// so the gixy-style rules above low risk refuse
+// outside a plain charset, control characters and unknown directives refused, upstreams limited to public addresses,
+// the config's own upstream blocks and listed host names, no resolver until one is listed, Lua and njs denied, and
+// max_risk low, so the gixy-style rules above low risk refuse
 func Strict() *policy.Policy {
 	p := Standard()
 	p.MaxRisk = policy.RiskLow
@@ -125,5 +128,8 @@ func Strict() *policy.Policy {
 	p.Rules["location-path-charset"] = refuse(nil)
 	p.Rules["control-character-in-value"] = refuse(nil)
 	p.Rules["unknown-directive"] = refuse(nil)
+	p.Upstreams = &policy.Upstreams{Hostnames: "list"}
+	p.Rules["upstream-destination"] = refuse(nil)
+	p.Rules["resolver-not-allowed"] = refuse(nil)
 	return p
 }

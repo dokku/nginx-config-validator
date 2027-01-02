@@ -73,3 +73,35 @@ func TestRuntimeFilesInThePresets(t *testing.T) {
 		})
 	}
 }
+
+func TestStrictChecksUpstreamsAndResolvers(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		config  string
+		allowed bool
+	}{
+		{"public address", "server {\n  location / {\n    proxy_pass https://203.0.113.5;\n  }\n}\n", true},
+		{"loopback", "server {\n  location / {\n    proxy_pass http://127.0.0.1:8080;\n  }\n}\n", false},
+		{"upstream defined here", "upstream app {\n  server 203.0.113.5;\n}\nserver {\n  location / {\n    proxy_pass http://app;\n  }\n}\n", true},
+		{"unlisted host name", "server {\n  location / {\n    proxy_pass http://api.example.com;\n  }\n}\n", false},
+		{"resolver", "resolver 1.1.1.1;\n", false},
+	} {
+		for _, name := range []string{"standard", "strict"} {
+			t.Run(name+" "+tc.name, func(t *testing.T) {
+				p, _ := presets.Named(name)
+				want := tc.allowed || name == "standard"
+				entry := filepath.Join(t.TempDir(), "nginx.conf")
+				if err := os.WriteFile(entry, []byte(tc.config), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				report, err := validator.Check(context.Background(), validator.Input{FS: os.DirFS("/"), Entry: entry, Context: "http", ConfRoot: filepath.Dir(entry)}, p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if report.Allowed != want {
+					t.Errorf("allowed = %t, want %t: %+v", report.Allowed, want, report.Findings)
+				}
+			})
+		}
+	}
+}

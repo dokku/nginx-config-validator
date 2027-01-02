@@ -45,6 +45,8 @@
 | [zone-size](rules/zone-size.md) | medium | refuse |
 | [size-limit](rules/size-limit.md) | medium | refuse |
 | [timeout-range](rules/timeout-range.md) | low | refuse |
+| [upstream-destination](rules/upstream-destination.md) | high | refuse |
+| [resolver-not-allowed](rules/resolver-not-allowed.md) | high | refuse |
 
 ## gixy-style checks
 
