@@ -98,7 +98,8 @@ func isGeoip2Entry(n *Node) bool {
 
 // Analysis returns what the variables of the config can hold, worked out from every statement, capture context
 // included. It is computed once per check, and only kept once every file has been read, so an include filter that
-// calls it while files are loading never fixes a partial result.
+// calls it while files are loading never fixes a partial result. It stops with the check, leaving every capture
+// unsafe.
 func (c *Context) Analysis() *analysis.Analysis {
 	if a, ok := c.Data["analysis"].(*analysis.Analysis); ok {
 		return a
@@ -111,10 +112,18 @@ func (c *Context) Analysis() *analysis.Analysis {
 	if !wholeConfig(c) && !c.Policy.Allow.FragmentCaptures {
 		a.Unseen("the check sees only a fragment, and a map in another config nginx loads into the same block can set the captures inside its requests; set allow.fragment_captures only when every such config is trusted")
 	}
+	stopped := false
 	c.Config.WalkAll(func(n *Node) {
+		if stopped || c.Stopped() {
+			stopped = true
+			return
+		}
 		a.Statement(n.Name(), Parent(c, n), n.Args(), n.InValueBlock)
 	})
-	if c.Config.Loaded {
+	if stopped {
+		a.Unseen("the check stopped before every regex was read")
+	}
+	if c.Config.Loaded || stopped {
 		c.Data["analysis"] = a
 	}
 	return a

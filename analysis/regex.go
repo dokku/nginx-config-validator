@@ -33,16 +33,13 @@ func RegexGroups(pattern string, caseless bool) (groups map[int]Group, ok bool) 
 
 	groups = map[int]Group{}
 	syntaxProblem := allowlistProblem(pattern, parsed, false)
-	walkRegex(parsed, func(node *syntax.Regexp) {
-		if node.Op != syntax.OpCapture {
-			return
-		}
-		query := canMatchRune(node.Sub[0], '?')
+	regexFacts(parsed, func(node *syntax.Regexp, group facts) {
+		query := group.query
 		if syntaxProblem != "" {
 			groups[node.Cap] = Group{Query: query, Reason: fmt.Sprintf("the regex %q %s", pattern, syntaxProblem)}
 			return
 		}
-		if reason := segmentProblem(node.Sub[0]); reason != "" {
+		if reason := group.segmentProblem(); reason != "" {
 			groups[node.Cap] = Group{Query: query, Reason: fmt.Sprintf("group %d of the regex %q %s", node.Cap, pattern, reason)}
 			return
 		}
@@ -124,62 +121,169 @@ func isLetterOrDigit(b byte) bool {
 	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
 }
 
-// segmentProblem returns why a group's regex can match a / or exactly . or .., or ""
-func segmentProblem(node *syntax.Regexp) string {
-	if canMatchRune(node, '/') {
+// facts is what one regex node can match, worked out from the nodes below it in one pass, so judging every group of
+// a regex takes time linear in its size
+type facts struct {
+	// slash and query are set when the node can match a text holding a / or a ?
+	slash bool
+	query bool
+
+	// assertion is set when the node holds an anchor or word boundary
+	assertion bool
+
+	// dots is the set of positions in the text ".." the node can reach from each position, one bit per position: it
+	// matches "." exactly when it reaches position 1 from 0, ".." when it reaches 2, and the empty text when it
+	// reaches 0
+	dots dotMoves
+}
+
+// dotMoves maps each position 0, 1 and 2 in the text ".." to the set of positions reachable from it, as bits
+type dotMoves [3]uint8
+
+// identityMoves reaches only the position it starts from
+var identityMoves = dotMoves{1, 2, 4}
+
+// apply returns the positions reachable from a set of positions
+func (m dotMoves) apply(set uint8) uint8 {
+	reached := uint8(0)
+	for i := 0; i < 3; i++ {
+		if set&(1<<i) != 0 {
+			reached |= m[i]
+		}
+	}
+	return reached
+}
+
+// then returns the moves of matching m and then next
+func (m dotMoves) then(next dotMoves) dotMoves {
+	return dotMoves{next.apply(m[0]), next.apply(m[1]), next.apply(m[2])}
+}
+
+// or returns the moves of matching either m or other
+func (m dotMoves) or(other dotMoves) dotMoves {
+	return dotMoves{m[0] | other[0], m[1] | other[1], m[2] | other[2]}
+}
+
+// star returns the moves of matching m any number of times, none included
+func (m dotMoves) star() dotMoves {
+	closure := identityMoves
+	for i := 0; i < 3; i++ {
+		closure = closure.or(closure.then(m))
+	}
+	return closure
+}
+
+// repeat returns the moves of matching m at least min and at most max times, max -1 meaning no limit
+func (m dotMoves) repeat(min int, max int) dotMoves {
+	result := identityMoves
+	for i := 0; i < min && result != (dotMoves{}); i++ {
+		result = result.then(m)
+	}
+	if max == -1 {
+		return result.then(m.star())
+	}
+	step := result
+	for i := min; i < max && step != (dotMoves{}); i++ {
+		step = step.then(m)
+		if result.or(step) == result {
+			break
+		}
+		result = result.or(step)
+	}
+	return result
+}
+
+// stepMoves returns the moves of a node that matches one character, when that character can be a .
+func stepMoves(dot bool) dotMoves {
+	if !dot {
+		return dotMoves{}
+	}
+	return dotMoves{2, 4, 0}
+}
+
+// regexFacts works out the facts of a regex node and every node below it, calling capture with the facts of each
+// capture group's contents
+func regexFacts(node *syntax.Regexp, capture func(*syntax.Regexp, facts)) facts {
+	switch node.Op {
+	case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return facts{slash: true, query: true, dots: stepMoves(true)}
+	case syntax.OpLiteral:
+		f := facts{slash: literalHolds(node, '/'), query: literalHolds(node, '?'), dots: identityMoves}
+		for _, r := range node.Rune {
+			f.dots = f.dots.then(stepMoves(r == '.'))
+		}
+		return f
+	case syntax.OpCharClass:
+		return facts{slash: classHolds(node, '/'), query: classHolds(node, '?'), dots: stepMoves(classHolds(node, '.'))}
+	case syntax.OpEmptyMatch:
+		return facts{dots: identityMoves}
+	case syntax.OpNoMatch:
+		return facts{}
+	case syntax.OpBeginLine, syntax.OpEndLine, syntax.OpBeginText, syntax.OpEndText, syntax.OpWordBoundary, syntax.OpNoWordBoundary:
+		return facts{assertion: true, dots: identityMoves}
+	}
+
+	subs := make([]facts, len(node.Sub))
+	f := facts{}
+	for i, sub := range node.Sub {
+		subs[i] = regexFacts(sub, capture)
+		f.slash = f.slash || subs[i].slash
+		f.query = f.query || subs[i].query
+		f.assertion = f.assertion || subs[i].assertion
+	}
+	switch node.Op {
+	case syntax.OpCapture:
+		capture(node, subs[0])
+		f.dots = subs[0].dots
+	case syntax.OpConcat:
+		f.dots = identityMoves
+		for _, sub := range subs {
+			f.dots = f.dots.then(sub.dots)
+		}
+	case syntax.OpAlternate:
+		for _, sub := range subs {
+			f.dots = f.dots.or(sub.dots)
+		}
+	case syntax.OpQuest:
+		f.dots = identityMoves.or(subs[0].dots)
+	case syntax.OpStar:
+		f.dots = subs[0].dots.star()
+	case syntax.OpPlus:
+		f.dots = subs[0].dots.then(subs[0].dots.star())
+	case syntax.OpRepeat:
+		f.dots = subs[0].dots.repeat(node.Min, node.Max)
+	}
+	return f
+}
+
+// segmentProblem returns why a group whose contents have these facts can match a / or exactly . or .., or ""
+func (f facts) segmentProblem() string {
+	if f.slash {
 		return "can capture a /"
 	}
-	if hasAssertion(node) {
+	if f.assertion {
 		return "holds an anchor, so it cannot be judged on its own"
 	}
-	matcher, err := regexp.Compile(`^(?:` + node.String() + `)$`)
-	if err != nil {
-		return "cannot be judged"
-	}
-	if matcher.MatchString(".") || matcher.MatchString("..") {
+	if f.dots[0]&(2|4) != 0 {
 		return "can capture . or .."
 	}
 	return ""
 }
 
-// canMatchRune returns whether a regex can match a string that holds a given rune
-func canMatchRune(node *syntax.Regexp, r rune) bool {
-	switch node.Op {
-	case syntax.OpAnyChar:
-		return true
-	case syntax.OpAnyCharNotNL:
-		return r != '\n'
-	case syntax.OpLiteral:
-		for _, literal := range node.Rune {
-			if literal == r || (node.Flags&syntax.FoldCase != 0 && strings.EqualFold(string(literal), string(r))) {
-				return true
-			}
-		}
-		return false
-	case syntax.OpCharClass:
-		for i := 0; i+1 < len(node.Rune); i += 2 {
-			if node.Rune[i] <= r && r <= node.Rune[i+1] {
-				return true
-			}
-		}
-		return false
-	}
-	for _, sub := range node.Sub {
-		if canMatchRune(sub, r) {
+// literalHolds returns whether a literal node holds a rune
+func literalHolds(node *syntax.Regexp, r rune) bool {
+	for _, literal := range node.Rune {
+		if literal == r || (node.Flags&syntax.FoldCase != 0 && strings.EqualFold(string(literal), string(r))) {
 			return true
 		}
 	}
 	return false
 }
 
-// hasAssertion returns whether a regex holds an anchor or word boundary
-func hasAssertion(node *syntax.Regexp) bool {
-	switch node.Op {
-	case syntax.OpBeginLine, syntax.OpEndLine, syntax.OpBeginText, syntax.OpEndText, syntax.OpWordBoundary, syntax.OpNoWordBoundary:
-		return true
-	}
-	for _, sub := range node.Sub {
-		if hasAssertion(sub) {
+// classHolds returns whether a character class node holds a rune
+func classHolds(node *syntax.Regexp, r rune) bool {
+	for i := 0; i+1 < len(node.Rune); i += 2 {
+		if node.Rune[i] <= r && r <= node.Rune[i+1] {
 			return true
 		}
 	}
@@ -242,11 +346,7 @@ func FastcgiScriptNameCanBeEmpty(pattern string) bool {
 	if err != nil || parsed.Op != syntax.OpConcat || len(parsed.Sub) != 4 {
 		return true
 	}
-	group, err := regexp.Compile("^(?:" + parsed.Sub[1].Sub[0].String() + ")$")
-	if err != nil {
-		return true
-	}
-	return group.MatchString("")
+	return regexFacts(parsed.Sub[1].Sub[0], func(*syntax.Regexp, facts) {}).dots[0]&1 != 0
 }
 
 // startsWithSlash returns whether every match of a regex starts with a literal /

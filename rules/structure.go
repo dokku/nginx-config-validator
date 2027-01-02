@@ -77,6 +77,7 @@ func allowedIn(d directives.Definition, block string) bool {
 // as NginxRange works them out from nginx.min and nginx.max or from nginx.distro. When no release in the tables falls
 // in the range, it returns the newest release, so a range newer than the tables reads as the newest tables.
 func policyVersions(p *policy.Policy, tables *data.Tables) []string {
+	countVisit("policy-versions")
 	minimum, maximum := NginxRange(p, tables)
 	minVersion, err := directives.ParseVersion(minimum)
 	if err != nil {
@@ -99,6 +100,16 @@ func policyVersions(p *policy.Policy, tables *data.Tables) []string {
 	return versions
 }
 
+// checkVersions returns policyVersions for the check, worked out once per check
+func checkVersions(c *Context) []string {
+	versions, ok := c.Data["policy-versions"].([]string)
+	if !ok {
+		versions = policyVersions(c.Policy, c.Tables())
+		c.Data["policy-versions"] = versions
+	}
+	return versions
+}
+
 // thirdParty returns whether a definition comes from a module outside nginx's own source, whose tables are read from
 // one commit rather than per nginx release
 func thirdParty(d directives.Definition) bool {
@@ -110,11 +121,7 @@ func thirdParty(d directives.Definition) bool {
 // them. Modules are not filtered by nginx.distro, since module-unavailable reports every module a distro does not
 // package, nginx's own and third-party alike.
 func Definitions(c *Context, name string) []directives.Definition {
-	versions, ok := c.Data["policy-versions"].([]string)
-	if !ok {
-		versions = policyVersions(c.Policy, c.Tables())
-		c.Data["policy-versions"] = versions
-	}
+	versions := checkVersions(c)
 	modules := c.Policy.Nginx.Modules
 	found := []directives.Definition{}
 	for _, d := range directives.Lookup(name) {
