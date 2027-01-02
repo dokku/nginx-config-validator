@@ -152,10 +152,12 @@ func TestTimeoutRangeReadsTimesAsNginxDoes(t *testing.T) {
 
 func TestLimitsRefuseZeroThatMayMeanNoLimit(t *testing.T) {
 	limits := withLimits(policy.Limits{
-		Sizes: map[string]string{"srcache_store_max_size": "1m", "sendfile_max_chunk": "2m", "proxy_max_temp_file_size": "1g", "client_body_buffer_size": "1m"},
+		Sizes: map[string]string{"srcache_store_max_size": "1m", "sendfile_max_chunk": "2m", "proxy_max_temp_file_size": "1g", "client_body_buffer_size": "1m",
+			"postpone_output": "1k", "read_ahead": "1k", "send_lowat": "1k", "proxy_send_lowat": "1k", "fastcgi_send_lowat": "1k", "tunnel_send_lowat": "1k", "lua_socket_send_lowat": "1k"},
 		Timeouts: map[string]policy.TimeRange{
 			"proxy_next_upstream_timeout": {Max: "1m"}, "lua_socket_keepalive_timeout": {Max: "1m"}, "keepalive_timeout": {Max: "75s"},
 			"send_timeout": {Min: "0", Max: "1m"}, "fastcgi_next_upstream_timeout": {Min: "1s"},
+			"auth_delay": {Max: "1s"}, "keepalive_min_timeout": {Max: "10s"}, "smtp_greeting_delay": {Max: "1s"},
 		},
 	})
 	for _, id := range []string{"size-limit", "timeout-range"} {
@@ -166,11 +168,22 @@ func TestLimitsRefuseZeroThatMayMeanNoLimit(t *testing.T) {
 			{name: "proxy_max_temp_file_size 0 turns temp files off", config: "proxy_max_temp_file_size 0;\n", setup: limits},
 			{name: "proxy_next_upstream_timeout 0", config: "proxy_next_upstream_timeout 0;\n", setup: limits, want: wantFor(id, "timeout-range", 1)},
 			{name: "lua_socket_keepalive_timeout 0s", config: "lua_socket_keepalive_timeout 0s;\n", setup: limits, want: wantFor(id, "timeout-range", 1)},
-			{name: "send_timeout 0 with a max", config: "send_timeout 0ms;\n", setup: limits, want: wantFor(id, "timeout-range", 1)},
+			{name: "send_timeout 0 with a max", config: "send_timeout 0ms;\n", setup: limits, want: wantFor(id, "timeout-range", 1), message: messageFor(id, "timeout-range", "send_timeout 0ms may mean no limit, as 0 does for many nginx directives")},
 			{name: "keepalive_timeout 0 turns keep-alive off", config: "keepalive_timeout 0;\n", setup: limits},
 			{name: "a zero below a min is reported once", config: "fastcgi_next_upstream_timeout 0;\n", setup: limits, want: wantFor(id, "timeout-range", 1)},
+			{name: "0 turns postpone_output, read_ahead and the low water marks off", config: "postpone_output 0;\nread_ahead 0;\nsend_lowat 0;\nproxy_send_lowat 0;\nfastcgi_send_lowat 0;\nlua_socket_send_lowat 0;\nserver {\n  location / {\n    tunnel_send_lowat 0;\n  }\n}\n", setup: limits},
+			{name: "0 is the default of no delay", config: "auth_delay 0;\nkeepalive_min_timeout 0s;\n", setup: limits},
+			{name: "smtp_greeting_delay 0", context: "main", config: "mail {\n  server {\n    smtp_greeting_delay 0;\n  }\n}\n", setup: limits},
 		})
 	}
+}
+
+// messageFor returns a message when the rule under test is the one that reports it
+func messageFor(id string, reporter string, message string) string {
+	if id != reporter {
+		return ""
+	}
+	return message
 }
 
 // wantFor returns a refusal at a line when the rule under test is the one that reports it

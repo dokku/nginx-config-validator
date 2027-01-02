@@ -44,16 +44,29 @@ func (r limitRule) Finish(c *Context) {
 // cachePathDirectives are the directives that declare a cache, with a keys_zone= zone and a max_size= parameter
 var cachePathDirectives = []string{"proxy_cache_path", "fastcgi_cache_path", "scgi_cache_path", "uwsgi_cache_path"}
 
-// realZero are the directives nginx documents 0 as turning off, with less use of memory, disk or connections than any
-// other value, so a 0 there is allowed under a cap. Every other directive may read 0 as no limit, as
-// sendfile_max_chunk, srcache_store_max_size, the *_limit_rate and the *_next_upstream_timeout directives do, so a 0
-// is refused under a cap: a directive missing from this list fails closed
+// realZero are the directives where 0 is a real value nginx documents: it turns the setting off, or is its default, with
+// less use of memory, disk or connections than any other value, so a 0 there is allowed under a cap. They are the
+// *_max_temp_file_size directives, where 0 turns temporary files off; keepalive_timeout, where it turns keep-alive
+// connections off; postpone_output, read_ahead, send_lowat and the *_send_lowat directives, where it turns the setting
+// off; and auth_delay, keepalive_min_timeout and smtp_greeting_delay, where it is the default of no delay. Every other
+// directive may read 0 as no limit, as sendfile_max_chunk, srcache_store_max_size, the *_limit_rate and the
+// *_next_upstream_timeout directives do, so a 0 is refused under a cap: a directive missing from this list fails closed
 var realZero = map[string]bool{
 	"proxy_max_temp_file_size":   true,
 	"fastcgi_max_temp_file_size": true,
 	"uwsgi_max_temp_file_size":   true,
 	"scgi_max_temp_file_size":    true,
 	"keepalive_timeout":          true,
+	"postpone_output":            true,
+	"read_ahead":                 true,
+	"send_lowat":                 true,
+	"proxy_send_lowat":           true,
+	"fastcgi_send_lowat":         true,
+	"tunnel_send_lowat":          true,
+	"lua_socket_send_lowat":      true,
+	"auth_delay":                 true,
+	"keepalive_min_timeout":      true,
+	"smtp_greeting_delay":        true,
 }
 
 // slotKinds maps a directive name and the block it is in to how nginx reads it, from the handlers of its definitions
@@ -411,7 +424,7 @@ var timeoutRange = limitRule{
 			return
 		}
 		if bounds.Max != "" && timeout == 0 && !realZero[directive] {
-			c.Report(n, "%s may mean no timeout, as 0 does for many nginx directives, so it cannot be checked against %s.max %s; set a time up to it, or remove %s.max to allow it", value, setting, bounds.Max, setting)
+			c.Report(n, "%s may mean no limit, as 0 does for many nginx directives, so it cannot be checked against %s.max %s; set a time up to it, or remove %s.max to allow it", value, setting, bounds.Max, setting)
 			return
 		}
 		if bounds.Min != "" {

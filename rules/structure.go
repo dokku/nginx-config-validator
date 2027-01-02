@@ -12,54 +12,113 @@ import (
 // BlockContext returns the block a node sits in, named as the directive tables name blocks: main, events, http,
 // server, location, server.if, location.if, limit_except, upstream, stream, stream.server, stream.upstream, mail or
 // mail.server. ok is false when the node sits inside a block that is not one of these, such as a block from a module
-// outside the tables, since the tables then cannot say what may appear in it.
+// outside the tables, since the tables then cannot say what may appear in it. Each block's context is worked out once
+// per check from the context of the block enclosing it, so a deeply nested config costs time in proportion to its
+// statements rather than to their depth.
 func BlockContext(c *Context, n *Node) (string, bool) {
-	return blockContext(n.BlockPath(c.Config.Root))
+	inside := c.insideBlock(n.enclosingBlock())
+	return inside.name, inside.ok
+}
+
+// blockInside is what a check knows of the inside of a block: its table name, when ok, and the name of the outermost
+// block of the path to it
+type blockInside struct {
+	name  string
+	ok    bool
+	outer string
+}
+
+// blockContextsKey is where a check keeps the blockInside of each block in Context.Data
+const blockContextsKey = "block-contexts"
+
+// insideBlock returns the blockInside of a block, or of the top level for nil, working out and keeping those of the
+// enclosing blocks that are not known yet
+func (c *Context) insideBlock(block *Node) blockInside {
+	known, _ := c.Data[blockContextsKey].(map[*Node]blockInside)
+	if known == nil {
+		known = map[*Node]blockInside{}
+		c.Data[blockContextsKey] = known
+	}
+	chain := []*Node{}
+	var inside blockInside
+	for {
+		if block == nil {
+			inside.name, inside.ok = blockContext(c.Config.Root)
+			if len(c.Config.Root) > 0 {
+				inside.outer = c.Config.Root[0]
+			}
+			break
+		}
+		if k, ok := known[block]; ok {
+			inside = k
+			break
+		}
+		chain = append(chain, block)
+		block = block.enclosingBlock()
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		countVisit("block-context")
+		name := chain[i].Name()
+		if inside.outer == "" {
+			inside.outer = name
+		}
+		if inside.ok {
+			inside.name = nextBlockContext(inside.name, name)
+			inside.ok = inside.name != ""
+		}
+		known[chain[i]] = inside
+	}
+	return inside
 }
 
 // blockContext returns the table name of the innermost block of a block path
 func blockContext(path []string) (string, bool) {
 	current := "main"
 	for _, name := range path {
-		next := ""
-		switch name {
-		case "events", "http", "stream", "mail":
-			if current == "main" {
-				next = name
-			}
-		case "server":
-			switch current {
-			case "http":
-				next = "server"
-			case "stream", "mail":
-				next = current + ".server"
-			}
-		case "location":
-			if current == "server" || current == "location" {
-				next = "location"
-			}
-		case "if":
-			if current == "server" || current == "location" {
-				next = current + ".if"
-			}
-		case "limit_except":
-			if current == "location" {
-				next = "limit_except"
-			}
-		case "upstream":
-			switch current {
-			case "http":
-				next = "upstream"
-			case "stream":
-				next = "stream.upstream"
-			}
-		}
-		if next == "" {
+		current = nextBlockContext(current, name)
+		if current == "" {
 			return "", false
 		}
-		current = next
 	}
 	return current, true
+}
+
+// nextBlockContext returns the table name of a block with a name inside a block with a table name, or "" when the
+// tables do not have such a block
+func nextBlockContext(current string, name string) string {
+	switch name {
+	case "events", "http", "stream", "mail":
+		if current == "main" {
+			return name
+		}
+	case "server":
+		switch current {
+		case "http":
+			return "server"
+		case "stream", "mail":
+			return current + ".server"
+		}
+	case "location":
+		if current == "server" || current == "location" {
+			return "location"
+		}
+	case "if":
+		if current == "server" || current == "location" {
+			return current + ".if"
+		}
+	case "limit_except":
+		if current == "location" {
+			return "limit_except"
+		}
+	case "upstream":
+		switch current {
+		case "http":
+			return "upstream"
+		case "stream":
+			return "stream.upstream"
+		}
+	}
+	return ""
 }
 
 // allowedIn returns whether a definition may appear in a block named as BlockContext names it. NGX_ANY_CONF
