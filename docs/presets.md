@@ -14,7 +14,7 @@ Presets are complete policies built in Go. They are in the `presets` package. `s
 | `paths.cache` | `/var/cache/nginx`, `/var/lib/nginx` |
 | `paths.include` | `/etc/nginx`, `/usr/share/nginx/modules` |
 
-The path and directive rules refuse, with `serve-path`, `read-path` and `cache-path` in `mode: paths` and `log-path` with `captures: allow`. `include-not-allowed` and `autoindex-not-allowed` are off. `fragment-context` and `module-not-allowed` refuse, with `deny.modules: [perl]`. `unknown-directive` and the gixy-style rules warn. `location-path-charset`, `control-character-in-value` and `value-blocklist` are off. `max_risk` is `high`. `allow.variable_paths` is set, so `try_files $uri $uri/ =404` is judged by `unsafe-path-variable` rather than refused. The stock `nginx.conf` files of Debian and Ubuntu, the nginx image and RHEL are allowed; `serve-path` sets `runtime-files: log`, so `pid` and `lock_file` are judged against `paths.log`, hence `/run` and `/var/run`. A `load_module` in an included modules directory is refused by `startup-code-directive`. The preset has no `limits` section, so `zone-size`, `size-limit` and `timeout-range` find nothing until a policy file adds one.
+The path and directive rules refuse, with `serve-path`, `read-path` and `cache-path` in `mode: paths` and `log-path` with `captures: allow`. `include-not-allowed` and `autoindex-not-allowed` are off. `fragment-context` and `module-not-allowed` refuse, with `deny.modules: [perl]`. `unknown-directive` and the gixy-style rules warn. `location-path-charset`, `control-character-in-value` and `value-blocklist` are off. `upstream-destination` and `resolver-not-allowed` are off, since proxying to a local port is the most common setup. `max_risk` is `high`. `allow.variable_paths` is set, so `try_files $uri $uri/ =404` is judged by `unsafe-path-variable` rather than refused. The stock `nginx.conf` files of Debian and Ubuntu, the nginx image and RHEL are allowed; `serve-path` sets `runtime-files: log`, so `pid` and `lock_file` are judged against `paths.log`, hence `/run` and `/var/run`. A `load_module` in an included modules directory is refused by `startup-code-directive`. The preset has no `limits` section, so `zone-size`, `size-limit` and `timeout-range` find nothing until a policy file adds one.
 
 To change any of it, start a policy file from the preset and pass it with `--policy`:
 
@@ -29,6 +29,7 @@ nginx-config-validator presets show standard > policy.yml
 - `autoindex-not-allowed`, `location-path-charset`, `control-character-in-value` and `unknown-directive` refuse.
 - `log-path` uses `captures: deny`.
 - `deny.modules` is `[perl, lua, njs]`.
+- `upstream-destination` and `resolver-not-allowed` refuse, with `upstreams.hostnames: list` and empty `upstreams.allow`, `upstreams.hostname_list` and `upstreams.resolvers`. So are refused, until the policy lists them: upstreams in `0.0.0.0/8`, loopback, private, shared (`100.64.0.0/10`) and link-local ranges, host names other than the config's own upstream blocks, a variable scheme such as `$scheme://` or any variable that can continue the host, OCSP stapling without a responder, and any `resolver`.
 - `max_risk` is `low`, so every rule above low risk refuses, including the medium-risk gixy-style rules. The low-risk gixy-style rules still warn.
 
 ## dokku-app
@@ -66,7 +67,7 @@ Paths are resolved through symlinks. `serve-path` and `cache-path` use `mode: pa
 | `H2CPorts` | `listen.h2c_ports`: the plain ports every app uses only for HTTP/2, where `listen` may also use `http2`, such as the grpc ports dokku renders `listen PORT http2;` for |
 | `AllowDefaultServer` | Lets `listen` use `default_server` |
 
-The rules ported from dokku are the only ones on in the dokku presets. Every other rule is off in both, since dokku's own checks have nothing like them and turning them on would refuse configs dokku accepts: the controller rules (`location-path-charset`, `control-character-in-value`, `value-blocklist`, `fragment-context`, `unknown-directive`, `module-not-allowed`) and the gixy-style rules. `presets.DokkuPorted` lists the ported rules; any rule added to the catalog later is off in the dokku presets until it is ported or the preset sets it.
+The rules ported from dokku are the only ones on in the dokku presets. Every other rule is off in both, since dokku's own checks have nothing like them and turning them on would refuse configs dokku accepts: the controller rules (`location-path-charset`, `control-character-in-value`, `value-blocklist`, `fragment-context`, `unknown-directive`, `module-not-allowed`), `upstream-destination` and `resolver-not-allowed`, since dokku's own template proxies to container addresses in private ranges, and the gixy-style rules. `presets.DokkuPorted` lists the ported rules; any rule added to the catalog later is off in the dokku presets until it is ported or the preset sets it.
 
 ## dokku-openresty-include
 

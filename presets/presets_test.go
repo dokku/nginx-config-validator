@@ -105,6 +105,10 @@ func TestStandardAndStrict(t *testing.T) {
 		{Strict(), "host-spoofing", policy.ActionWarn},
 		{Strict(), "regex-redos", policy.ActionWarn},
 		{Strict(), "include-not-allowed", policy.ActionOff},
+		{Standard(), "upstream-destination", policy.ActionOff},
+		{Standard(), "resolver-not-allowed", policy.ActionOff},
+		{Strict(), "upstream-destination", policy.ActionRefuse},
+		{Strict(), "resolver-not-allowed", policy.ActionRefuse},
 	}
 	for _, tc := range cases {
 		rule, ok := rules.Find(tc.rule)
