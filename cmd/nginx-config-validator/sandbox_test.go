@@ -154,6 +154,27 @@ func TestSandboxOutcomes(t *testing.T) {
 	}
 }
 
+func TestSandboxFindingsEscapeInvisibleCharacters(t *testing.T) {
+	dir := t.TempDir()
+	policy := writeFile(t, dir, "policy.yml", "version: 1\n")
+	config := writeFile(t, dir, "app.conf", "server {\n  listen 80;\n}\n")
+	useFakeDockerSaying(t, "1", "nginx: [emerg] unknown directive \"x\u200dy\ufe0f\"")
+	out := captureStdout(t, func() {
+		Run([]string{"check", "--policy", policy, "--context", "http", "--sandbox-test", "--format", "json", config})
+	})
+	var report struct {
+		Findings []struct {
+			Message string `json:"message"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if len(report.Findings) != 1 || !strings.Contains(report.Findings[0].Message, `"x\u{200D}y\u{FE0F}"`) {
+		t.Errorf("nginx's output should have its invisible characters escaped: %s", out)
+	}
+}
+
 // TestSandboxWithDocker runs nginx -t in real containers. It needs docker and pulls nginx:mainline, so it only runs
 // when NGINX_CONFIG_VALIDATOR_SANDBOX_TESTS is set.
 func TestSandboxWithDocker(t *testing.T) {

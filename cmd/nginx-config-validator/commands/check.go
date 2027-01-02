@@ -10,6 +10,7 @@ import (
 
 	"github.com/dokku/nginx-config-validator/custom"
 	"github.com/dokku/nginx-config-validator/internal/sandbox"
+	"github.com/dokku/nginx-config-validator/internal/textescape"
 	"github.com/dokku/nginx-config-validator/policy"
 	"github.com/dokku/nginx-config-validator/presets"
 	"github.com/dokku/nginx-config-validator/report"
@@ -292,7 +293,7 @@ func (c *CheckCommand) runSandbox(ctx context.Context, p *policy.Policy, result 
 			RuleID:  "sandbox-test",
 			Risk:    policy.RiskHigh,
 			Action:  policy.ActionRefuse,
-			Message: text,
+			Message: textescape.Message(text),
 			File:    message.File,
 			Line:    message.Line,
 			DocsURL: SandboxDocsURL,
