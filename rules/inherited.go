@@ -26,7 +26,7 @@ var inheritedHTTPDirective = rule{
 			return
 		}
 		root := c.Config.Root
-		if len(root) != 1 || root[0] != "http" || len(n.BlockPath(root)) != 1 {
+		if len(root) != 1 || root[0] != "http" || n.Depth() != 0 {
 			return
 		}
 		statement := strings.Join(append([]string{n.Name()}, n.Args()...), " ")

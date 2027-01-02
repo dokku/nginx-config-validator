@@ -101,8 +101,10 @@ func isGeoip2Entry(n *Node) bool {
 
 // Analysis returns what the variables of the config can hold, worked out from every statement, capture context
 // included. It is computed once per check, and only kept once every file has been read, so an include filter that
-// calls it while files are loading never fixes a partial result. It stops with the check, leaving every capture
-// unsafe.
+// calls it while files are loading never fixes a partial result. It stops with the check and is then kept as it is, so
+// no rule works it out again: every capture is unsafe, but what it says of $host, $fastcgi_script_name and
+// $fastcgi_path_info only reflects the statements read before it stopped. A stopped check returns its error instead of
+// a report, so no finding or absence of one from such an analysis reaches the caller.
 func (c *Context) Analysis() *analysis.Analysis {
 	if a, ok := c.Data["analysis"].(*analysis.Analysis); ok {
 		return a

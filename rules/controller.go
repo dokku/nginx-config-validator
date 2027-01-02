@@ -197,6 +197,7 @@ func versionRange(c *Context) string {
 
 // describeVersionRange describes the policy's nginx versions and modules
 func describeVersionRange(c *Context) string {
+	countVisit("version-range")
 	p := c.Policy
 	versions := checkVersions(c)
 	text := "nginx " + versions[0]

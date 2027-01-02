@@ -602,3 +602,24 @@ func TestCheckCapsTheBlockDepthLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckCapsTheIncludeDepthLimit(t *testing.T) {
+	limits := DefaultLimits
+	limits.MaxIncludeDepth = 1 << 30
+	limits.MaxFiles = 2 * MaxIncludeDepthCeiling
+	files := map[string]string{fmt.Sprintf("f%d.conf", MaxIncludeDepthCeiling+1): "x 1;\n"}
+	for i := 0; i <= MaxIncludeDepthCeiling; i++ {
+		files[fmt.Sprintf("f%d.conf", i)] = fmt.Sprintf("include f%d.conf;\n", i+1)
+	}
+	root := writeFiles(t, files)
+	for entry, allowed := range map[string]bool{"f1.conf": true, "f0.conf": false} {
+		seen := []string{}
+		_, err := check(t, root, Input{Entry: filepath.Join(root, entry), Context: "http", ConfRoot: root}, recordRule{seen: &seen}, limits)
+		if allowed && err != nil {
+			t.Errorf("%s: an include depth at the ceiling should be checked: %v", entry, err)
+		}
+		if !allowed && (err == nil || !strings.Contains(err.Error(), fmt.Sprintf("includes are nested more than %d deep", MaxIncludeDepthCeiling))) {
+			t.Errorf("%s: an include depth past the ceiling should fail the check even with a higher limit, got %v", entry, err)
+		}
+	}
+}

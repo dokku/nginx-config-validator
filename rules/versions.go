@@ -268,7 +268,7 @@ func (r moduleUnavailable) Statement(c *Context, n *Node) {
 		return
 	}
 
-	family := blockFamily(n.BlockPath(c.Config.Root))
+	family := blockFamily(c.insideBlock(n.enclosingBlock()).outer)
 	candidates := []directives.Definition{}
 	for _, d := range definitions {
 		if definitionFamilies(d)[family] {
@@ -297,14 +297,12 @@ func (r moduleUnavailable) Statement(c *Context, n *Node) {
 // Finish does nothing
 func (r moduleUnavailable) Finish(c *Context) {}
 
-// blockFamily returns which part of nginx a block path is in: main, http, stream or mail
-func blockFamily(path []string) string {
-	if len(path) == 0 {
-		return "main"
-	}
-	switch path[0] {
+// blockFamily returns which part of nginx a block path is in, from the name of its outermost block: main, http, stream
+// or mail
+func blockFamily(outer string) string {
+	switch outer {
 	case "http", "stream", "mail":
-		return path[0]
+		return outer
 	}
 	return "main"
 }

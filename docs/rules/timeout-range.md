@@ -6,7 +6,7 @@ Each timeout must be within `limits.timeouts.<directive>`, whose `min` and `max`
 
 Only the first time of `keepalive_timeout` is checked; its second sets the `Keep-Alive` response header. Directives inside `upstream` blocks are not checked, including `keepalive_timeout` and `keepalive_time`, which there apply to connections to the upstream servers, different settings from `keepalive_timeout` and `keepalive_time` in `http`, `server` and `location`.
 
-Many directives read `0` as no timeout, such as `lua_socket_keepalive_timeout` and the `*_next_upstream_timeout` directives, so under a `max`, `0` is refused for every directive except `keepalive_timeout`, where it turns keep-alive connections off.
+Many directives read `0` as no limit, such as `lua_socket_keepalive_timeout` and the `*_next_upstream_timeout` directives, so under a `max`, `0` is refused for every directive except those where it is a real value: `keepalive_timeout`, where it turns keep-alive connections off, and `auth_delay`, `keepalive_min_timeout` and `smtp_greeting_delay`, where it is the default of no delay.
 
 Times are read as nginx reads them: `60` is 60 seconds, units may be combined from largest to smallest, as in `1h30m` or `"1m 30s"`, and `y` and `M` are refused for directives kept in milliseconds, as `ms` is for directives kept in seconds, such as `ssl_session_timeout`. Policy bounds accept every unit.
 

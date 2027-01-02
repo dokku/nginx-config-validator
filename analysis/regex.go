@@ -6,6 +6,7 @@ import (
 	"regexp/syntax"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // braceQuantifier matches a {n}, {n,} or {n,m} quantifier at the start of the text, which Go and PCRE read the same way
@@ -19,8 +20,46 @@ type Group struct {
 	// Query is set when the group can match a ?
 	Query bool
 
-	// Reason says why the group is not safe
-	Reason string
+	// quoted is the regex the group belongs to, quoted once for every group of the regex, so a regex is kept once
+	// however many groups it has, and the reason that quotes it is only built when asked for
+	quoted string
+
+	// number is the group's number in the regex
+	number int
+
+	// problem says why the group is not safe, and whole is set when the problem is with the whole regex
+	problem string
+	whole   bool
+
+	// reason holds the reason once it is built, shared by every copy of the group, so a regex is quoted at most once
+	// per group however often a capture is looked up
+	reason *groupReason
+}
+
+// groupReason is the reason of a group that is not safe, built on first use
+type groupReason struct {
+	once sync.Once
+	text string
+}
+
+// Reason says why the group is not safe, quoting its regex, or "" when it is safe. It is built once per group
+func (g Group) Reason() string {
+	if g.Safe {
+		return ""
+	}
+	if g.reason == nil {
+		return g.buildReason()
+	}
+	g.reason.once.Do(func() { g.reason.text = g.buildReason() })
+	return g.reason.text
+}
+
+// buildReason quotes the group's regex in the reason it is not safe
+func (g Group) buildReason() string {
+	if g.whole {
+		return fmt.Sprintf("the regex %s %s", g.quoted, g.problem)
+	}
+	return fmt.Sprintf("group %d of the regex %s %s", g.number, g.quoted, g.problem)
 }
 
 // RegexGroups returns what each numbered group of a regex can hold. ok is false when Go cannot parse the regex, in
@@ -38,11 +77,11 @@ func RegexGroups(pattern string, caseless bool) (groups map[int]Group, ok bool) 
 	regexFacts(parsed, func(node *syntax.Regexp, group facts) {
 		query := group.query
 		if syntaxProblem != "" {
-			groups[node.Cap] = Group{Query: query, Reason: fmt.Sprintf("the regex %s %s", quoted, syntaxProblem)}
+			groups[node.Cap] = Group{Query: query, quoted: quoted, number: node.Cap, problem: syntaxProblem, whole: true, reason: &groupReason{}}
 			return
 		}
 		if reason := group.segmentProblem(); reason != "" {
-			groups[node.Cap] = Group{Query: query, Reason: fmt.Sprintf("group %d of the regex %s %s", node.Cap, quoted, reason)}
+			groups[node.Cap] = Group{Query: query, quoted: quoted, number: node.Cap, problem: reason, reason: &groupReason{}}
 			return
 		}
 		groups[node.Cap] = Group{Safe: true, Query: query}

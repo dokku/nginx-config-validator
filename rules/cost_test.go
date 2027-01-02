@@ -324,6 +324,8 @@ func TestCaptureAnalysisStopsWhenCancelled(t *testing.T) {
 func TestPolicyVersionsWorkedOutOncePerCheck(t *testing.T) {
 	visits, restore := rules.CountVisits("policy-versions")
 	defer restore()
+	descriptions, restoreDescriptions := rules.CountVisits("version-range")
+	defer restoreDescriptions()
 	var b strings.Builder
 	b.WriteString("server {\n")
 	for i := 0; i < 200; i++ {
@@ -334,8 +336,11 @@ func TestPolicyVersionsWorkedOutOncePerCheck(t *testing.T) {
 	if len(report.Findings) != 200 {
 		t.Fatalf("each unknown directive should be reported, got %d", len(report.Findings))
 	}
-	if *visits > 1 {
-		t.Errorf("the policy's nginx versions were worked out %d times in one check", *visits)
+	if *visits != 1 {
+		t.Errorf("the policy's nginx versions were worked out %d times in one check, want once", *visits)
+	}
+	if *descriptions != 1 {
+		t.Errorf("the policy's nginx versions were described %d times in one check, want once", *descriptions)
 	}
 }
 
@@ -367,4 +372,52 @@ func TestNodeStaysInItsSizeClass(t *testing.T) {
 	if args := n.Args(); args == nil || len(args) != 0 {
 		t.Errorf("a statement without arguments has Args %#v, want an empty slice", args)
 	}
+}
+
+func TestBlockContextWorkedOutOncePerBlock(t *testing.T) {
+	visits, restore := rules.CountVisits("block-context")
+	defer restore()
+	const depth = 3000
+	var b strings.Builder
+	b.WriteString("server {\n")
+	for i := 0; i < depth; i++ {
+		b.WriteString("location /a {\nadd_header X 1;\n")
+	}
+	b.WriteString(strings.Repeat("}\n", depth))
+	b.WriteString("}\n")
+	p := isolated("fragment-context")
+	p.Rules["unknown-directive"] = policy.RuleConfig{Action: policy.ActionWarn}
+	p.Rules["module-unavailable"] = policy.RuleConfig{Action: policy.ActionWarn}
+	p.Nginx.Distro = "ubuntu-24.04"
+	limits := validator.DefaultLimits
+	limits.MaxBlockDepth = depth + 10
+	start := time.Now()
+	report := checkConfigWith(t, p, "http", b.String(), limits)
+	if len(report.Findings) != 0 {
+		t.Fatalf("got findings: %+v", report.Findings[0])
+	}
+	if *visits != depth+1 {
+		t.Errorf("block contexts were worked out %d times for %d blocks, want once each", *visits, depth+1)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("a config nested %d deep took %v", depth, elapsed)
+	}
+}
+
+// checkConfigWith writes a config into a temporary directory and checks it with limits
+func checkConfigWith(t *testing.T, p *policy.Policy, contextName string, config string, limits validator.Limits) *validator.Report {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := filepath.Join(dir, "nginx.conf")
+	if err := os.WriteFile(entry, []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := validator.CheckWith(context.Background(), validator.Input{FS: os.DirFS("/"), Entry: entry, Context: contextName, ConfRoot: dir}, p, rules.Catalog(), limits)
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	return report
 }

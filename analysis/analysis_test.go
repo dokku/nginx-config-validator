@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -89,7 +90,7 @@ func TestRegexGroups(t *testing.T) {
 		if group.Safe != c.safe || group.Query != c.query {
 			t.Errorf("RegexGroups(%q)[%d] = %+v, want safe %v query %v", c.pattern, c.group, group, c.safe, c.query)
 		}
-		if !group.Safe && group.Reason == "" {
+		if !group.Safe && group.Reason() == "" {
 			t.Errorf("RegexGroups(%q)[%d] has no reason", c.pattern, c.group)
 		}
 	}
@@ -340,5 +341,54 @@ func TestPortableRegexRefusesEmptyRepeats(t *testing.T) {
 		if _, problem := PortableRegex(pattern, false); problem != "" {
 			t.Errorf("%s: problem = %q, want it portable", pattern, problem)
 		}
+	}
+}
+
+func TestRegexGroupsKeepTheRegexOnce(t *testing.T) {
+	long := strings.Repeat("b", 50000)
+	for name, pattern := range map[string]string{
+		"outside the allowlist": strings.Repeat("(a)", 2000) + "." + long,
+		"unsafe groups":         strings.Repeat("([a/])", 2000) + long,
+	} {
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		groups, ok := RegexGroups(pattern, false)
+		runtime.ReadMemStats(&after)
+		if !ok || len(groups) != 2000 {
+			t.Fatalf("%s: got %d groups, ok %v", name, len(groups), ok)
+		}
+		if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 32<<20 {
+			t.Errorf("%s: RegexGroups allocated %d bytes for a %d byte regex with 2000 groups", name, allocated, len(pattern))
+		}
+		if reason := groups[2000].Reason(); !strings.Contains(reason, long) {
+			t.Errorf("%s: the reason should quote the regex, got %d bytes", name, len(reason))
+		}
+	}
+}
+
+// TestCaptureReasonsAreBuiltOnce checks that looking up a capture of a long regex many times quotes the regex once,
+// rather than once per lookup. The regex is as long as a parameter nginx reads, so the test does not depend on the
+// parser's own limit
+func TestCaptureReasonsAreBuiltOnce(t *testing.T) {
+	const lookups = 100000
+	pattern := "^/([a/])" + strings.Repeat("x", 4095-len("^/([a/])b$")) + "b$"
+	a := New("")
+	a.AddRegex(pattern, false)
+	first := a.Variable("1")
+	if first.Class == ClassSegment || !strings.Contains(first.Reason, pattern) {
+		t.Fatalf("$1 should be unsafe with a reason quoting the regex, got %+v", first.Class)
+	}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for i := 0; i < lookups; i++ {
+		if v := a.Variable("1"); v.Reason != first.Reason {
+			t.Fatal("the reason changed between lookups")
+		}
+	}
+	runtime.ReadMemStats(&after)
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 16<<20 {
+		t.Errorf("%d lookups of $1 allocated %d bytes for a %d byte regex", lookups, allocated, len(pattern))
 	}
 }

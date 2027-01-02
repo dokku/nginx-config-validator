@@ -275,7 +275,7 @@ func (a *Analysis) capture(name string, number int) Variable {
 		case !ok:
 			v.Reason = fmt.Sprintf("no regex in the config sets $%d", number)
 		case !group.Safe:
-			v.Reason = group.Reason
+			v.Reason = group.Reason()
 		default:
 			v.Class = ClassSegment
 			v.Query = group.Query
