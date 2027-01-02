@@ -31,6 +31,9 @@ type Limits struct {
 	MaxBlockDepth int
 	// MaxGlobEntries is how many directory entries and files the include globs of a check may look at in total
 	MaxGlobEntries int
+	// MaxStatements is how many statements a check may read in total, counting block directives, the statements in
+	// their blocks and the statements of included files
+	MaxStatements int
 }
 
 // withDefaults returns the limits with every field that is zero or less set to its default
@@ -50,6 +53,9 @@ func (l Limits) withDefaults() Limits {
 	if l.MaxGlobEntries <= 0 {
 		l.MaxGlobEntries = defaultMaxGlobEntries
 	}
+	if l.MaxStatements <= 0 {
+		l.MaxStatements = defaultMaxStatements
+	}
 	return l
 }
 
@@ -65,6 +71,7 @@ var DefaultLimits = Limits{
 	MaxBlockDepth:   defaultMaxBlockDepth,
 	MaxFindings:     defaultMaxFindings,
 	MaxGlobEntries:  defaultMaxGlobEntries,
+	MaxStatements:   defaultMaxStatements,
 }
 
 // Contexts are the values Input.Context accepts
@@ -78,6 +85,7 @@ const (
 	defaultMaxBlockDepth   = 64
 	defaultMaxFindings     = 1000
 	defaultMaxGlobEntries  = 100000
+	defaultMaxStatements   = 1000000
 )
 
 // FindingLimitID is the rule ID of the last finding of a report that reached Limits.MaxFindings
@@ -421,6 +429,8 @@ type loader struct {
 	bytes   int64
 	// globEntries counts the directory entries and files the include globs looked at
 	globEntries int
+	// statements counts the statements read so far
+	statements int
 }
 
 // load reads and parses one file and expands its includes. stack holds the files being read, to find cycles. Unset
@@ -462,6 +472,10 @@ func (l *loader) load(file string, pattern string, parent *rules.Node, captureOn
 func (l *loader) nodes(statements []*nginxconfig.Statement, parent *rules.Node, inValue bool, captureOnly bool, depth int, stack map[string]bool) ([]*rules.Node, error) {
 	nodes := make([]*rules.Node, 0, len(statements))
 	for _, statement := range statements {
+		l.statements++
+		if l.statements > l.limits.MaxStatements {
+			return nil, fmt.Errorf("the config has more than %d statements at %s:%d", l.limits.MaxStatements, statement.File, statement.Line)
+		}
 		n := rules.NewNode(statement, parent, inValue, captureOnly)
 		nodes = append(nodes, n)
 

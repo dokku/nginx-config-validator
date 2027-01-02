@@ -27,6 +27,7 @@ func TestExitCodes(t *testing.T) {
 	unknownRule := writeFile(t, dir, "unknown.yml", "version: 1\nrules:\n  no-such-rule: {action: off}\n")
 	config := writeFile(t, dir, "app.conf", "server {\n  listen 80;\n}\n")
 	broken := writeFile(t, dir, "broken.conf", "server {\n")
+	tooMany := writeFile(t, dir, "many.conf", strings.Repeat("x;\n", validator.DefaultLimits.MaxStatements+1))
 	injected := writeFile(t, dir, "injected.conf", "server {\n  location / {\n    add_header X-Uri $uri;\n  }\n}\n")
 
 	cases := map[string]struct {
@@ -42,6 +43,8 @@ func TestExitCodes(t *testing.T) {
 		"unknown rule":       {[]string{"check", "--policy", unknownRule, config}, 3},
 		"missing policy":     {[]string{"check", "--policy", filepath.Join(dir, "none.yml"), config}, 3},
 		"check parse error":  {[]string{"check", "--policy", policy, broken}, 3},
+		"statement limit":    {[]string{"check", "--policy", policy, "--context", "location", tooMany}, 3},
+		"dump statements":    {[]string{"dump", tooMany}, 3},
 		"missing file":       {[]string{"check", "--policy", policy, filepath.Join(dir, "none.conf")}, 3},
 		"unknown context":    {[]string{"check", "--policy", policy, "--context", "upstream", config}, 3},
 		"no policy flag":     {[]string{"check", config}, 2},
