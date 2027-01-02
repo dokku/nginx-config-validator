@@ -4,7 +4,7 @@ Checks an nginx config, or a fragment of one, against a policy, as a Go SDK and 
 
 It decides whether a config is allowed by the policy. It does not decide whether nginx accepts the config, and the SDK never runs nginx. The CLI can run `nginx -t` in a throwaway container when asked, after the policy allows the config. Configs are parsed with [nginx-config-parser](https://github.com/dokku/nginx-config-parser).
 
-This is early work. It has the path, include and directive rules dokku uses for app configs, rules that keep a config to the directive tables, as ingress-nginx and other controllers do, checks for config mistakes in the style of gixy, and [presets](docs/presets.md): `standard` and `strict`, and two for dokku. It also has rules that warn about deprecated directives, modules a distro does not package and nginx security advisories, for the nginx releases the policy names. The rules that keep configs apart from each other, limit resources and check upstreams and TLS are not written yet.
+This is early work. It has the path, include and directive rules dokku uses for app configs, rules that keep a config to the directive tables, as ingress-nginx and other controllers do, checks for config mistakes in the style of gixy, and [presets](docs/presets.md): `standard` and `strict`, and two for dokku. It also has rules that warn about deprecated directives, modules a distro does not package and nginx security advisories, for the nginx releases the policy names. The rules that keep configs apart from each other and check upstreams and TLS are not written yet.
 
 ## Install
 
@@ -143,6 +143,17 @@ rules:
 ```
 
 `fragment-context` and `unknown-directive` read the directive tables for the releases and modules the `nginx` section names, with `nginx.modules`, when set, listing which third-party modules such as `lua` or `njs` are available. `deny.modules` and `deny.directives` list modules and directives `module-not-allowed` refuses.
+
+The `limits` section caps shared memory zones, body, buffer and cache sizes, and timeouts, which [zone-size](docs/rules/zone-size.md), [size-limit](docs/rules/size-limit.md) and [timeout-range](docs/rules/timeout-range.md) check. Each key is a directive name: `limits.sizes` and `limits.timeouts` accept any directive the directive tables read as a size or a time, and a directive without an entry is not checked. Unknown keys are errors. Without a `limits` section, the default in every preset, the three rules find nothing.
+
+```yaml
+limits:
+  zones: {proxy_cache_path: 64m, limit_req_zone: 16m, limit_conn_zone: 16m, ssl_session_cache: 32m}
+  zones_total: 128m
+  sizes: {client_max_body_size: 100m, proxy_buffers: 4m, max_size: 1g}
+  cache_max_size_total: 2g
+  timeouts: {proxy_read_timeout: {min: 1s, max: 1h}}
+```
 
 Policy authors can add their own rules in CEL under `custom_rules`, each with an expression that sees one statement at a time: see [custom rules](docs/custom-rules.md).
 

@@ -42,6 +42,9 @@
 | [unknown-directive](rules/unknown-directive.md) | medium | warn |
 | [module-not-allowed](rules/module-not-allowed.md) | high | refuse |
 | [shared-variable-definition](rules/shared-variable-definition.md) | high | off |
+| [zone-size](rules/zone-size.md) | medium | refuse |
+| [size-limit](rules/size-limit.md) | medium | refuse |
+| [timeout-range](rules/timeout-range.md) | low | refuse |
 
 ## gixy-style checks
 
