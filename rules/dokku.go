@@ -247,7 +247,7 @@ var servePath = rule{
 			if n.Name() == "alias" {
 				checkAliasParent(c, n, arg)
 			}
-			if n.Name() == "root" && !slashLocation(n) {
+			if n.Name() == "root" && !slashLocation(c, n) {
 				checkRootAppend(c, n, arg)
 			}
 		}
@@ -280,7 +280,7 @@ func checkRootAppend(c *Context, n *Node, arg Arg) {
 // outside a prefix or exact location starting with /, where try_files, also one in a nested location, appends a uri
 // that need not start with /
 func checkAliasParent(c *Context, n *Node, arg Arg) {
-	if _, ok := locationPrefix(c, n); !ok && !exactLocation(n) && slashLocation(n) {
+	if _, ok := locationPrefix(c, n); !ok && !exactLocation(c, n) && slashLocation(c, n) {
 		return
 	}
 	static := withoutVariables(arg.Parts)
@@ -294,8 +294,8 @@ func checkAliasParent(c *Context, n *Node, arg Arg) {
 }
 
 // exactLocation returns whether a statement sits directly in an exact location
-func exactLocation(n *Node) bool {
-	location := n.Enclosing("location")
+func exactLocation(c *Context, n *Node) bool {
+	location := c.enclosing(n, "location")
 	if location == nil {
 		return false
 	}
@@ -314,7 +314,7 @@ func withoutVariables(parts []analysis.Part) string {
 
 // locationPrefix returns the prefix of the location a node sits in, when it is a prefix location
 func locationPrefix(c *Context, n *Node) (string, bool) {
-	location := n.Enclosing("location")
+	location := c.enclosing(n, "location")
 	if location == nil {
 		return "", false
 	}

@@ -186,7 +186,7 @@ func internalLocation(c *Context, location *Node) bool {
 
 // inInternalLocation returns whether the nearest enclosing location of a node is internal
 func inInternalLocation(c *Context, n *Node) bool {
-	location := n.Enclosing("location")
+	location := c.enclosing(n, "location")
 	return location != nil && internalLocation(c, location)
 }
 
@@ -952,7 +952,7 @@ var missingInternal = wholeRule{
 				return
 			}
 			path, _, _ := strings.Cut(target.Value, "?")
-			server := n.Enclosing("server")
+			server := c.enclosing(n, "server")
 			if handled[server] == nil {
 				handled[server] = map[string]bool{}
 			}

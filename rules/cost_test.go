@@ -421,3 +421,69 @@ func checkConfigWith(t *testing.T, p *policy.Policy, contextName string, config 
 	}
 	return report
 }
+
+// deepConfig returns a server with depth locations, nested inside each other or side by side, each holding
+// statements that look up enclosing blocks, the locations that decide which uris reach them and the OCSP settings in
+// effect
+func deepConfig(depth int, nested bool) string {
+	var b strings.Builder
+	b.WriteString("server {\nlisten 80;\n")
+	for i := 0; i < depth; i++ {
+		b.WriteString("location ~ ^/a {\nif ($x) { alias /srv/a/; }\nroot /srv/a;\nssl_stapling on;\nzone z 1m;\nset $y $uri;\nproxy_pass http://$host;\n")
+		if !nested {
+			b.WriteString("}\n")
+		}
+	}
+	if nested {
+		b.WriteString(strings.Repeat("}\n", depth))
+	}
+	b.WriteString("}\n")
+	return b.String()
+}
+
+// TestDeepBlocksAreWalkedOnce checks that statements in deeply nested blocks do not each walk up to the top level, so
+// a check's cost grows with the number of blocks rather than its square: the lookups are counted, and the same
+// locations nested inside each other must not take much longer than side by side
+func TestDeepBlocksAreWalkedOnce(t *testing.T) {
+	const depth = 4000
+	counters := map[string]*int{}
+	for _, what := range []string{"enclosing", "slash-location", "upstream-destination.responders"} {
+		visits, restore := rules.CountVisits(what)
+		defer restore()
+		counters[what] = visits
+	}
+	p, _ := presets.Named("strict")
+	for _, rule := range rules.Catalog() {
+		config := p.Rules[rule.Meta().ID]
+		config.Action = policy.ActionWarn
+		p.Rules[rule.Meta().ID] = config
+	}
+	limits := validator.DefaultLimits
+	limits.MaxBlockDepth = 2*depth + 10
+	limits.MaxFindings = 1 << 30
+	timed := func(nested bool) time.Duration {
+		best := time.Duration(0)
+		for i := 0; i < 2; i++ {
+			start := time.Now()
+			checkConfigWith(t, p, "http", deepConfig(depth, nested), limits)
+			if elapsed := time.Since(start); best == 0 || elapsed < best {
+				best = elapsed
+			}
+		}
+		return best
+	}
+	flat := timed(false)
+	for _, visits := range counters {
+		*visits = 0
+	}
+	nested := timed(true)
+	t.Logf("flat %v, nested %v", flat, nested)
+	if nested > 2*flat+200*time.Millisecond {
+		t.Errorf("%d nested locations took %v, against %v side by side", depth, nested, flat)
+	}
+	for what, visits := range counters {
+		if *visits > 3*4*(2*depth+1) {
+			t.Errorf("%s was worked out %d times, want a few times per block", what, *visits)
+		}
+	}
+}

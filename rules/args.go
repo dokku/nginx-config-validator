@@ -235,7 +235,7 @@ func (c *Context) contained(parts []analysis.Part, rule containment) (bool, stri
 // AnalysisAt returns the analysis for values of a statement: one where uri variables start with / when the statement
 // sits in a prefix or exact location whose name starts with /, and the plain analysis elsewhere
 func (c *Context) AnalysisAt(n *Node) *analysis.Analysis {
-	if n != nil && slashLocation(n) {
+	if n != nil && slashLocation(c, n) {
 		return c.Analysis().WithSlashURI()
 	}
 	return c.Analysis()
@@ -245,13 +245,33 @@ func (c *Context) AnalysisAt(n *Node) *analysis.Analysis {
 // with /. Only uris starting with / reach it, since nginx searches the locations nested in a prefix location only
 // when the prefix matched. Elsewhere, such as at the server level or in a regex or named location, an internal
 // redirect can bring a uri that does not start with /.
-func slashLocation(n *Node) bool {
-	for location := n.Enclosing("location"); location != nil; location = location.Enclosing("location") {
-		if slashName(location.Args()) {
-			return true
-		}
+//
+// The answer for each location is worked out once per check.
+func slashLocation(c *Context, n *Node) bool {
+	known, _ := c.Data["slash-locations"].(map[*Node]bool)
+	if known == nil {
+		known = map[*Node]bool{}
+		c.Data["slash-locations"] = known
 	}
-	return false
+	found := false
+	chain := []*Node{}
+	for location := c.enclosing(n, "location"); location != nil; location = c.enclosingFrom(location.enclosingBlock(), "location") {
+		if k, ok := known[location]; ok {
+			found = k
+			break
+		}
+		countVisit("slash-location")
+		if slashName(location.Args()) {
+			found = true
+			known[location] = true
+			break
+		}
+		chain = append(chain, location)
+	}
+	for _, location := range chain {
+		known[location] = found
+	}
+	return found
 }
 
 // slashName returns whether location arguments name a prefix or exact location starting with /
