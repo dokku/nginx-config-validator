@@ -176,6 +176,7 @@ func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.
 		maxFindings = defaultMaxFindings
 	}
 	c.LimitFindings(maxFindings)
+	c.SetContext(ctx)
 
 	filters := includeFilters{c: c}
 	for _, rule := range active {
@@ -222,7 +223,7 @@ func CheckWith(ctx context.Context, in Input, p *policy.Policy, catalog []rules.
 		}
 	}
 
-	findings := c.Findings()
+	findings := rules.DropSuperseded(c.Findings(), catalog)
 	report := &Report{Allowed: true, Findings: findings}
 	for _, finding := range findings {
 		if finding.Action == policy.ActionRefuse {

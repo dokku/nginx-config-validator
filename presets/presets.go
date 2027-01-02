@@ -76,6 +76,7 @@ func (d DokkuApp) Policy() *policy.Policy {
 			"listen-socket-option":     {Action: policy.ActionRefuse},
 		},
 	}
+	turnOffNotPorted(p)
 	reserve(p, d.ReservedPrefixes, d.ReservedAllowed)
 	d.Sockets.apply(p)
 	return p
@@ -136,6 +137,7 @@ func (d DokkuOpenRestyInclude) Policy() *policy.Policy {
 			"listen-socket-option":        {Action: policy.ActionRefuse},
 		},
 	}
+	turnOffNotPorted(p)
 	reserve(p, d.ReservedPrefixes, d.ReservedAllowed)
 	d.Sockets.apply(p)
 	return p

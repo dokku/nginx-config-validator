@@ -4,7 +4,7 @@ Checks an nginx config, or a fragment of one, against a policy, as a Go SDK and 
 
 It decides whether a config is allowed by the policy. It does not decide whether nginx accepts the config, and it never runs nginx. Configs are parsed with [nginx-config-parser](https://github.com/dokku/nginx-config-parser).
 
-This is early work. It has the path, include and directive rules dokku uses for app configs, and [presets](docs/presets.md) for dokku. It also has rules that warn about deprecated directives, modules a distro does not package and nginx security advisories, for the nginx releases the policy names. The rules that keep configs apart from each other, limit resources and check upstreams and TLS are not written yet.
+This is early work. It has the path, include and directive rules dokku uses for app configs, rules that keep a config to the directive tables, as ingress-nginx and other controllers do, checks for config mistakes in the style of gixy, and [presets](docs/presets.md): `standard` and `strict`, and two for dokku. It also has rules that warn about deprecated directives, modules a distro does not package and nginx security advisories, for the nginx releases the policy names. The rules that keep configs apart from each other, limit resources and check upstreams and TLS are not written yet.
 
 ## Install
 
@@ -15,20 +15,23 @@ go install github.com/dokku/nginx-config-validator/cmd/nginx-config-validator@la
 ## CLI
 
 ```shell
-nginx-config-validator check --policy policy.yml [--context BLOCK] [--conf-root DIR] [--capture-context FILE]... [--format text|json|sarif|github] FILE
+nginx-config-validator check (--policy policy.yml | --preset standard|strict) [--context BLOCK] [--conf-root DIR] [--capture-context FILE]... [--format text|json|sarif|github] FILE
 nginx-config-validator rules [--format text|json]
 nginx-config-validator explain RULE_ID
 nginx-config-validator parse [--conf-root DIR] FILE
 nginx-config-validator dump [--conf-root DIR] FILE
 nginx-config-validator simulate [--host HOST] [--port PORT] [--format text|json] URI FILE
 nginx-config-validator lsp --policy policy.yml [--context BLOCK] [--conf-root DIR]
+nginx-config-validator presets show standard|strict
 ```
 
 `check` reads the file and every file it includes, then checks them against the policy.
 
+- `--policy` names a policy file, and `--preset` a built-in policy instead. One of them is required.
 - `--context` is the block the file's top level sits in: `main` for a full config (the default), or `http`, `server`, `location`, `stream` or `stream.server` for a fragment.
 - `--conf-root` is the directory relative paths resolve against, as nginx's prefix conf directory. It defaults to the file's directory.
 - `--capture-context` names other files whose regexes set captures for this one. They are read but not checked. In a fragment, captures are only usable in paths when the policy sets `allow.fragment_captures`.
+- `--format` is `text`, `json`, `sarif` (SARIF 2.1.0, with file paths under the current directory written relative to it, for code scanning uploads) or `github` (GitHub Actions workflow commands).
 - `--quiet` hides everything but findings and errors.
 
 `explain` prints a rule's summary, risk, default action, options, a refused and an allowed example, and the rule's action and option keys in the policy. Some rules also read other policy keys, such as `allow.scripting` or `paths.serve`; the rule's docs page names them.
@@ -38,6 +41,7 @@ nginx-config-validator lsp --policy policy.yml [--context BLOCK] [--conf-root DI
 `simulate` shows which `server` and `location` nginx picks for a request, following nginx's own code, and the file path it would serve or the upstream it would proxy to: see [simulate](docs/simulate.md).
 
 `lsp` runs a language server over stdin and stdout that checks files as they are edited: see [language server](docs/lsp.md).
+`presets show` prints a preset as a policy file, to start your own from.
 
 Exit codes:
 
@@ -123,7 +127,7 @@ An unset `nginx.min` is the oldest release in the directive tables. An unset `ng
 
 `nginx.distro`, one of `ubuntu-22.04`, `ubuntu-24.04`, `ubuntu-26.04`, `debian-12` and `debian-13`, sets the releases and modules from that distro's packages instead, and may not be set together with `nginx.min`, `nginx.max` or `nginx.modules`.
 
-Each rule has a default action of `refuse`, `warn` or `off`, which `rules.<id>.action` changes. `max_risk` makes every rule above that risk refuse, unless it is `off`. `nginx-config-validator rules --format json` lists the rules with their options.
+Each rule has a default action of `refuse`, `warn` or `off`, which `rules.<id>.action` changes. The gixy-style checks warn by default, so they are reported without refusing the config. `max_risk` makes every rule above that risk refuse, unless it is `off`. `nginx-config-validator rules --format json` lists the rules with their options.
 
 A rule's options go next to its action:
 
@@ -134,6 +138,8 @@ rules:
   log-path:
     captures: deny
 ```
+
+`fragment-context` and `unknown-directive` read the directive tables for the releases and modules the `nginx` section names, with `nginx.modules`, when set, listing which third-party modules such as `lua` or `njs` are available. `deny.modules` and `deny.directives` list modules and directives `module-not-allowed` refuses.
 
 Policy authors can add their own rules in CEL under `custom_rules`, each with an expression that sees one statement at a time: see [custom rules](docs/custom-rules.md).
 

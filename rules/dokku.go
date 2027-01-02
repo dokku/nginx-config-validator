@@ -171,7 +171,9 @@ var servePath = rule{
 		DefaultAction: policy.ActionRefuse,
 		Summary:       "root, alias, *_store and other files opened while handling requests are inside paths.serve",
 		CWE:           "CWE-22",
-		Options:       []Option{modeOption([]string{"paths", "deny"}, "paths contains values in paths.serve; deny allows only off")},
+		Options: []Option{modeOption([]string{"paths", "deny"}, "paths contains values in paths.serve; deny allows only off"),
+			{Name: "runtime-files", Kind: "enum", Values: []string{"serve", "log"}, Default: "serve",
+				Summary: "log contains the pid and lock_file files nginx writes at startup strictly inside paths.log in paths mode, instead of in paths.serve"}},
 	},
 	statement: func(c *Context, n *Node) {
 		if !Checked(n) {
@@ -197,6 +199,12 @@ var servePath = rule{
 			if (n.Name() == "root" || n.Name() == "alias") && len(arg.Parts) > 0 && arg.Parts[0].IsVar() &&
 				c.Analysis().Variable(arg.Parts[0].Var).Class == analysis.ClassRoot {
 				c.Report(n, "%s %s may not start with a variable that holds the root itself", n.Name(), arg.Value)
+				continue
+			}
+			if c.Option("runtime-files") == "log" && directives.Categorized(n.Name(), "runtime-file") {
+				if ok, why := c.contained(arg.Parts, containment{dirs: c.Policy.Paths.Log, strict: true, node: n}); !ok {
+					c.Report(n, "%s path %s is not allowed: %s", n.Name(), arg.Value, why)
+				}
 				continue
 			}
 			limit := containment{dirs: c.Policy.Paths.Serve, root: true, node: n}

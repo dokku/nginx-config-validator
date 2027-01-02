@@ -1,0 +1,268 @@
+package rules_test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/dokku/nginx-config-validator/paths"
+	"github.com/dokku/nginx-config-validator/policy"
+	"github.com/dokku/nginx-config-validator/presets"
+	"github.com/dokku/nginx-config-validator/rules"
+	"github.com/dokku/nginx-config-validator/validator"
+)
+
+func TestHeaderInjectionParsesEachRegexOnce(t *testing.T) {
+	parses, restore := rules.CountRegexParses()
+	defer restore()
+	for _, n := range []int{100, 400} {
+		*parses = 0
+		var b strings.Builder
+		b.WriteString("server {\n")
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "  rewrite ^/r%d/([^/]*)$ /x/$1;\n", i)
+		}
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "  add_header X-%d $host;\n  add_header Y-%d $1;\n", i, i)
+		}
+		b.WriteString("}\n")
+		report, _ := checkConfig(t, isolated("header-injection"), "http", b.String(), nil)
+		if *parses > n {
+			t.Errorf("%d rewrites were parsed %d times", n, *parses)
+		}
+		headers := 0
+		for _, f := range report.Findings {
+			if strings.HasPrefix(f.Message, "add_header ") {
+				headers++
+			}
+		}
+		if headers != n {
+			t.Errorf("each add_header of $1 should be reported, got %d of %d", headers, n)
+		}
+	}
+}
+
+func TestHeaderInjectionNamedCaptures(t *testing.T) {
+	runRule(t, "header-injection", []ruleCase{
+		{name: "named capture", config: "location ~ ^/(?<rest>[^/]*)$ {\n  add_header X $rest;\n}\n", want: []want{{warn, 2}}},
+		{name: "named capture without line feed", config: "location ~ ^/(?<rest>[a-z]+)$ {\n  add_header X $rest;\n}\n"},
+		{name: "unparsed regex leaves other variables", config: "location ~ ^/(?=x)(.*)$ {\n  add_header X $host;\n  add_header Y $1;\n}\n", want: []want{{warn, 3}}},
+	})
+}
+
+func TestAddHeaderRedefinitionMessagesStayShort(t *testing.T) {
+	sizes := []int{}
+	for _, n := range []int{100, 400} {
+		var b strings.Builder
+		b.WriteString("server {\n")
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "  add_header X-%d 1;\n", i)
+		}
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "  location /l%d {\n    add_header Y 1;\n  }\n", i)
+		}
+		b.WriteString("}\n")
+		report, _ := checkConfig(t, isolated("add-header-redefinition"), "http", b.String(), nil)
+		total := 0
+		for _, f := range report.Findings {
+			total += len(f.Message)
+		}
+		if len(report.Findings) != n {
+			t.Fatalf("each location should be reported, got %d of %d", len(report.Findings), n)
+		}
+		if want := fmt.Sprintf("drops X-0, X-1, X-2, X-3, X-4 and %d more,", n-5); !strings.Contains(report.Findings[0].Message, want) {
+			t.Errorf("message %q should contain %q", report.Findings[0].Message, want)
+		}
+		sizes = append(sizes, total)
+	}
+	if sizes[1] > sizes[0]*6 {
+		t.Errorf("messages grew from %d to %d bytes for four times the config", sizes[0], sizes[1])
+	}
+}
+
+func TestWholeConfigRulesStopWhenCancelled(t *testing.T) {
+	for _, id := range []string{"add-header-redefinition", "missing-internal", "h2c-smuggling"} {
+		rule, _ := rules.Find(id)
+		config := &rules.Config{}
+		c := rules.NewContext(config, isolated(id), paths.Checker{})
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		c.SetContext(ctx)
+		c.Use(rule, policy.ActionWarn)
+		rule.Finish(c)
+		if c.Err() != context.Canceled {
+			t.Errorf("%s: Finish should stop with the context's error, got %v", id, c.Err())
+		}
+	}
+}
+
+func TestMissingInternalIndexesEachServerOnce(t *testing.T) {
+	visits, restore := rules.CountVisits("missing-internal.index")
+	defer restore()
+	counts := []int{}
+	for _, n := range []int{100, 400} {
+		*visits = 0
+		var b strings.Builder
+		b.WriteString("server {\n")
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "  error_page 40%d /e%d.html;\n  location = /e%d.html {\n    internal;\n  }\n", i%10, i, i)
+		}
+		b.WriteString("}\n")
+		report, _ := checkConfig(t, isolated("missing-internal"), "http", b.String(), nil)
+		if len(report.Findings) != 0 {
+			t.Fatalf("internal locations should not be reported: %+v", report.Findings[0])
+		}
+		counts = append(counts, *visits)
+	}
+	if counts[1] > counts[0]*6 {
+		t.Errorf("indexing visited %d statements, then %d for four times the config", counts[0], counts[1])
+	}
+}
+
+func TestMissingInternalLooksAtEachPathOnce(t *testing.T) {
+	visits, restore := rules.CountVisits("missing-internal.location")
+	defer restore()
+	internal, restoreInternal := rules.CountVisits("internal")
+	defer restoreInternal()
+	n := 200
+	var b strings.Builder
+	b.WriteString("server {\n")
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "  error_page 40%d /e.html;\n  location = /e.html {\n    internal;\n  }\n", i%10)
+	}
+	b.WriteString("}\n")
+	checkConfig(t, isolated("missing-internal"), "http", b.String(), nil)
+	if *visits > n || *internal > n {
+		t.Errorf("%d error_pages of one path looked at %d locations and %d internal checks", n, *visits, *internal)
+	}
+}
+
+func TestProxyPassRulesCheckEachLocationOnce(t *testing.T) {
+	for _, id := range []string{"proxy-pass-variable-host", "proxy-pass-variable-scheme"} {
+		internal, restore := rules.CountVisits("internal")
+		n := 500
+		var b strings.Builder
+		b.WriteString("server {\n  location / {\n")
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "    add_header X-%d 1;\n", i)
+		}
+		for i := 0; i < 5; i++ {
+			b.WriteString("    proxy_pass $scheme://$host;\n")
+		}
+		b.WriteString("  }\n}\n")
+		report, _ := checkConfig(t, isolated(id), "http", b.String(), nil)
+		restore()
+		if *internal != 1 {
+			t.Errorf("%s: one location was checked for internal %d times", id, *internal)
+		}
+		if len(report.Findings) != 5 {
+			t.Errorf("%s: each proxy_pass should be reported, got %d", id, len(report.Findings))
+		}
+	}
+}
+
+func TestRegexRedosBoundsEachRegex(t *testing.T) {
+	nodes, restore := rules.CountVisits("regex-redos.node")
+	defer restore()
+	regexes, depth := 20, 250
+	pattern := "c"
+	for k := 0; k < depth; k++ {
+		pattern = fmt.Sprintf("(?:%s%c)*", pattern, rune(0x4e00+k))
+	}
+	var b strings.Builder
+	b.WriteString("server {\n")
+	for i := 0; i < regexes; i++ {
+		fmt.Fprintf(&b, "  location ~ ^/%d%s$ { }\n", i, pattern)
+	}
+	b.WriteString("}\n")
+	report, _ := checkConfig(t, isolated("regex-redos"), "http", b.String(), nil)
+	if limit := regexes * (rules.RedosBudget + 4*depth); *nodes > limit {
+		t.Errorf("%d regexes %d levels deep looked at %d nodes, over %d", regexes, depth, *nodes, limit)
+	}
+	if len(report.Findings) != regexes {
+		t.Errorf("a regex past the budget should be reported, got %d of %d", len(report.Findings), regexes)
+	}
+	runRule(t, "regex-redos", []ruleCase{
+		{name: "delimited within the budget", config: "location ~ ^(?:(?:(?:[a-z]+/)*[0-9]+-)*x;)*$ { }\n"},
+	})
+}
+
+func TestHeaderInjectionLooksAtEachRegexNodeOnce(t *testing.T) {
+	nodes, restore := rules.CountVisits("header-injection.node")
+	defer restore()
+	depth := 200
+	pattern := strings.Repeat("(", depth) + "[^/]" + strings.Repeat(")", depth)
+	report, _ := checkConfig(t, isolated("header-injection"), "http", fmt.Sprintf("location ~ ^/%s$ {\n  add_header X $%d;\n}\n", pattern, depth), nil)
+	if *nodes > 4*depth {
+		t.Errorf("a regex %d captures deep looked at %d nodes", depth, *nodes)
+	}
+	if len(report.Findings) != 1 {
+		t.Errorf("the innermost capture can hold a line feed and should be reported, got %d", len(report.Findings))
+	}
+}
+
+func TestChecksRunConcurrently(t *testing.T) {
+	dir := t.TempDir()
+	var b strings.Builder
+	b.WriteString("server {\n  error_page 404 /e.html;\n  location = /e.html { }\n  location / {\n    proxy_pass http://$host;\n  }\n}\n")
+	entry := filepath.Join(dir, "nginx.conf")
+	if err := os.WriteFile(entry, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := presets.Standard()
+	var wg sync.WaitGroup
+	errs := make([]error, 8)
+	for i := range errs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, errs[i] = validator.Check(context.Background(), validator.Input{FS: os.DirFS("/"), Entry: entry, Context: "http", ConfRoot: dir}, p)
+		}(i)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestValueBlocklistLowercasesEachTokenOnce(t *testing.T) {
+	calls, restore := rules.CountLowerCalls()
+	defer restore()
+	words := []any{}
+	for i := 0; i < 200; i++ {
+		words = append(words, fmt.Sprintf("Word%d", i))
+	}
+	var b strings.Builder
+	for i := 0; i < 200; i++ {
+		fmt.Fprintf(&b, "add_header X-%d value%d;\n", i, i)
+	}
+	p := isolated("value-blocklist")
+	p.Rules["value-blocklist"] = policy.RuleConfig{Action: policy.ActionRefuse, Options: map[string]any{"words": words}}
+	checkConfig(t, p, "http", b.String(), nil)
+	if limit := 2*400 + 200 + 10; *calls > limit {
+		t.Errorf("lowercased %d strings for 400 parameters and 200 words, want at most %d", *calls, limit)
+	}
+}
+
+func TestSupersededFindingKeptWhenStricter(t *testing.T) {
+	p := isolated("alias-traversal")
+	p.Rules["alias-traversal"] = policy.RuleConfig{Action: policy.ActionRefuse}
+	p.Rules["alias-prefix-slash-mismatch"] = policy.RuleConfig{Action: policy.ActionWarn}
+	report, _ := checkConfig(t, p, "http", "server {\n  location /a {\n    alias /var/www/x/;\n  }\n}\n", nil)
+	if report.Allowed {
+		t.Fatalf("a refusing alias-traversal finding must not be dropped for a warning: %+v", report.Findings)
+	}
+	ids := []string{}
+	for _, f := range report.Findings {
+		ids = append(ids, f.RuleID)
+	}
+	if strings.Join(ids, ",") != "alias-prefix-slash-mismatch,alias-traversal" && strings.Join(ids, ",") != "alias-traversal,alias-prefix-slash-mismatch" {
+		t.Errorf("both findings should be kept, got %v", ids)
+	}
+}

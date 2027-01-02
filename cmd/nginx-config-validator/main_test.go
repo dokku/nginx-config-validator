@@ -1,9 +1,14 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/dokku/nginx-config-validator/presets"
+	"github.com/dokku/nginx-config-validator/validator"
 )
 
 func writeFile(t *testing.T, dir string, name string, content string) string {
@@ -22,6 +27,7 @@ func TestExitCodes(t *testing.T) {
 	unknownRule := writeFile(t, dir, "unknown.yml", "version: 1\nrules:\n  no-such-rule: {action: off}\n")
 	config := writeFile(t, dir, "app.conf", "server {\n  listen 80;\n}\n")
 	broken := writeFile(t, dir, "broken.conf", "server {\n")
+	injected := writeFile(t, dir, "injected.conf", "server {\n  location / {\n    add_header X-Uri $uri;\n  }\n}\n")
 
 	cases := map[string]struct {
 		args []string
@@ -39,6 +45,16 @@ func TestExitCodes(t *testing.T) {
 		"missing file":       {[]string{"check", "--policy", policy, filepath.Join(dir, "none.conf")}, 3},
 		"unknown context":    {[]string{"check", "--policy", policy, "--context", "upstream", config}, 3},
 		"no policy flag":     {[]string{"check", config}, 2},
+		"standard preset":    {[]string{"check", "--preset", "standard", "--context", "http", config}, 0},
+		"strict preset":      {[]string{"check", "--preset", "strict", "--context", "http", config}, 0},
+		"standard warns":     {[]string{"check", "--preset", "standard", "--context", "http", injected}, 0},
+		"strict refuses":     {[]string{"check", "--preset", "strict", "--context", "http", injected}, 1},
+		"policy and preset":  {[]string{"check", "--policy", policy, "--preset", "standard", config}, 2},
+		"unknown preset":     {[]string{"check", "--preset", "dokku-app", config}, 2},
+		"show standard":      {[]string{"presets", "show", "standard"}, 0},
+		"show strict":        {[]string{"presets", "show", "strict"}, 0},
+		"show unknown":       {[]string{"presets", "show", "lax"}, 2},
+		"show nothing":       {[]string{"presets", "show"}, 2},
 		"unknown format":     {[]string{"check", "--policy", policy, "--format", "xml", config}, 2},
 		"no file":            {[]string{"check", "--policy", policy}, 2},
 		"parse":              {[]string{"parse", config}, 0},
@@ -79,4 +95,42 @@ func TestExitCodes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPresetsShowPrintsAPolicy(t *testing.T) {
+	for _, name := range presets.Names {
+		out := captureStdout(t, func() {
+			if code := Run([]string{"presets", "show", name}); code != 0 {
+				t.Fatalf("presets show %s exited %d", name, code)
+			}
+		})
+		p, err := validator.LoadPolicy(strings.NewReader(out))
+		if err != nil {
+			t.Fatalf("presets show %s printed an invalid policy: %v\n%s", name, err, out)
+		}
+		want, _ := presets.Named(name)
+		if p.MaxRisk != want.MaxRisk || len(p.Rules) != len(want.Rules) {
+			t.Errorf("presets show %s printed a different policy:\n%s", name, out)
+		}
+	}
+}
+
+// captureStdout returns what a function writes to standard output
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	done := make(chan string)
+	go func() {
+		data, _ := io.ReadAll(r)
+		done <- string(data)
+	}()
+	defer func() { os.Stdout = stdout }()
+	fn()
+	w.Close()
+	return <-done
 }

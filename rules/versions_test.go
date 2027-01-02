@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/dokku/nginx-config-validator/data"
@@ -135,5 +136,17 @@ func TestCVEAdviceAboveTheMaximum(t *testing.T) {
 	want = "its branch has no fix, and it is fixed in 99.0.1, above nginx.max 1.26.0, so raise nginx.min and nginx.max to at least 99.0.1"
 	if got != want {
 		t.Errorf("nginx.max set:\n  got  %s\n  want %s", got, want)
+	}
+}
+
+func TestVersionRangeWithADistroTheTablesLack(t *testing.T) {
+	tables, err := data.Parse([]byte("[]"), []byte("[]"), []byte("[]"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewContext(&Config{Loaded: true}, &policy.Policy{Version: 1, Nginx: policy.Nginx{Distro: "ubuntu-26.04"}}, paths.Checker{})
+	c.SetTables(tables)
+	if got := versionRange(c); strings.Contains(got, "packages it") || !strings.Contains(got, "do not list nginx.distro ubuntu-26.04") {
+		t.Errorf("the range should say the tables lack the distro, got %q", got)
 	}
 }

@@ -2,6 +2,7 @@
 package rules
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -44,6 +45,8 @@ type Meta struct {
 	Options    []Option
 	// Docs is the docs page when it is not DocsBaseURL + ID, as for custom rules
 	Docs string
+	// SupersededBy are rules whose finding on the same statement replaces this rule's finding
+	SupersededBy []string
 }
 
 // DocsURL returns the rule's docs page
@@ -247,6 +250,7 @@ type Context struct {
 	action   policy.Action
 	findings []Finding
 	err      error
+	ctx      context.Context
 }
 
 // NewContext returns a context for one check
@@ -308,6 +312,22 @@ func (c *Context) Fail(err error) {
 	if c.err == nil {
 		c.err = err
 	}
+}
+
+// SetContext sets the context whose cancellation Stopped reports
+func (c *Context) SetContext(ctx context.Context) {
+	c.ctx = ctx
+}
+
+// Stopped returns whether the check should stop: a rule failed it, or its context is done, which fails it. Rules
+// that do work in Finish call it as they go.
+func (c *Context) Stopped() bool {
+	if c.err == nil && c.ctx != nil {
+		if err := c.ctx.Err(); err != nil {
+			c.Fail(err)
+		}
+	}
+	return c.err != nil
 }
 
 // Err returns the error a rule stopped the check with, or nil
@@ -384,6 +404,43 @@ func (c *Context) DroppedFindings() int {
 // DroppedRefusals returns how many of the findings left out were refusals
 func (c *Context) DroppedRefusals() int {
 	return c.droppedRefusals
+}
+
+// actionRank orders actions by strictness
+var actionRank = map[policy.Action]int{policy.ActionOff: 0, policy.ActionWarn: 1, policy.ActionRefuse: 2}
+
+// DropSuperseded removes findings of rules that declare SupersededBy when a rule they name reported the same file and
+// line with an action at least as strict
+func DropSuperseded(findings []Finding, catalog []Rule) []Finding {
+	superseded := map[string][]string{}
+	for _, rule := range catalog {
+		if meta := rule.Meta(); len(meta.SupersededBy) > 0 {
+			superseded[meta.ID] = meta.SupersededBy
+		}
+	}
+	if len(superseded) == 0 {
+		return findings
+	}
+	at := map[string]int{}
+	for _, f := range findings {
+		key := fmt.Sprintf("%s\x00%d\x00%s", f.File, f.Line, f.RuleID)
+		if rank, ok := at[key]; !ok || actionRank[f.Action] > rank {
+			at[key] = actionRank[f.Action]
+		}
+	}
+	kept := []Finding{}
+	for _, f := range findings {
+		drop := false
+		for _, id := range superseded[f.RuleID] {
+			if rank, ok := at[fmt.Sprintf("%s\x00%d\x00%s", f.File, f.Line, id)]; ok && rank >= actionRank[f.Action] {
+				drop = true
+			}
+		}
+		if !drop {
+			kept = append(kept, f)
+		}
+	}
+	return kept
 }
 
 // EffectiveAction returns a rule's action under a policy: the policy's setting or the rule's default, forced to

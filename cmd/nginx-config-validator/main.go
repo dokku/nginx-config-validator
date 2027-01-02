@@ -43,6 +43,9 @@ func Commands(ctx context.Context, meta command.Meta) map[string]cli.CommandFact
 		"lsp": func() (cli.Command, error) {
 			return &commands.LSPCommand{Meta: meta}, nil
 		},
+		"presets show": func() (cli.Command, error) {
+			return &commands.PresetsShowCommand{Meta: meta}, nil
+		},
 		"rules": func() (cli.Command, error) {
 			return &commands.RulesCommand{Meta: meta}, nil
 		},
