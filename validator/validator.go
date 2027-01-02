@@ -26,7 +26,9 @@ type Limits struct {
 	MaxFiles        int
 	MaxBytes        int64
 	MaxIncludeDepth int
-	MaxBlockDepth   int
+	// MaxBlockDepth is how deep blocks may nest, counted from the fragment's top level and through included files. The
+	// parser is given the same limit for each file, so it never refuses a depth this allows
+	MaxBlockDepth int
 	// MaxGlobEntries is how many directory entries and files the include globs of a check may look at in total
 	MaxGlobEntries int
 }
@@ -444,7 +446,7 @@ func (l *loader) load(file string, pattern string, parent *rules.Node, captureOn
 		return nil, err
 	}
 
-	statements, err := nginxconfig.Parse(data, file)
+	statements, err := nginxconfig.ParseWithOptions(data, file, nginxconfig.ParseOptions{MaxDepth: l.limits.MaxBlockDepth})
 	if err != nil {
 		return nil, err
 	}
