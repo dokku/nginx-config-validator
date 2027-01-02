@@ -104,6 +104,8 @@ func TestAddHeaderRedefinition(t *testing.T) {
 	runRule(t, "add-header-redefinition", []ruleCase{
 		{name: "top level dropped", config: "add_header X-A 1;\nserver {\n  add_header X-B 2;\n}\n", want: []want{{warn, 3}}, message: "drops X-A"},
 		{name: "same header redefined", config: "server {\n  add_header X-A 1;\n  location / {\n    add_header X-A 2;\n  }\n}\n"},
+		{name: "add_header without arguments", config: "server {\n  add_header X-A a;\n  location / {\n    add_header;\n  }\n}\n"},
+		{name: "add_header without arguments before one with them", config: "server {\n  add_header X-A a;\n  location / {\n    add_header;\n    add_header X-B b;\n  }\n}\n", want: []want{{warn, 5}}, message: "add_header X-B in this location block drops X-A"},
 		{name: "several dropped", config: "server {\n  add_header X-A 1;\n  add_header X-C 1;\n  location / {\n    add_header X-B 1;\n  }\n}\n", want: []want{{warn, 5}}, message: "drops X-A, X-C"},
 		{name: "inherited through a block", config: "server {\n  add_header X-A 1;\n  location / {\n    location /n {\n      add_header X-B 1;\n    }\n  }\n}\n", want: []want{{warn, 5}}},
 		{name: "merge", config: "server {\n  add_header X-A 1;\n  location / {\n    add_header_inherit merge;\n    add_header X-B 1;\n  }\n}\n"},

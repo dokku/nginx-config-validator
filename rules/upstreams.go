@@ -69,7 +69,7 @@ var upstreamDestination = rule{
 		case name == "ssl_stapling" || name == "ssl_ocsp":
 			checkResponderSet(c, n)
 		case name == "ssl_stapling_file":
-			if len(args) > 0 && args[0] == "" {
+			if len(args) == 0 || args[0] == "" {
 				c.Report(n, "ssl_stapling_file is empty, so nginx does not use it and fetches OCSP responses from the url in the certificate, which can name any host; name a file, or %s", allowIt("upstream-destination"))
 			}
 		case name == "tunnel_pass" && len(args) == 0:
@@ -79,8 +79,11 @@ var upstreamDestination = rule{
 				checkDestination(c, n, arg.Value, true)
 			}
 		default:
-			if len(args) > 0 {
+			switch {
+			case len(args) > 0:
 				checkDestination(c, n, args[0], false)
+			case strings.HasSuffix(name, "_responder"):
+				checkDestination(c, n, "", false)
 			}
 		}
 	},
@@ -92,7 +95,8 @@ var responders = map[string]string{"ssl_stapling": "ssl_stapling_responder", "ss
 // checkResponderSet reports ssl_stapling on, or ssl_ocsp on or leaf, without a non-empty responder directive in
 // effect. nginx then fetches OCSP responses from the url in the certificate's Authority Information Access extension,
 // which whoever supplies the certificate chooses, so it can name any host. A non-empty ssl_stapling_file in effect is enough
-// for ssl_stapling, since nginx then never fetches. In a fragment the setting must be in the fragment, since the check
+// for ssl_stapling, since nginx then never fetches. An empty responder or ssl_stapling_file in effect is reported where
+// it is written, so it is not reported again here. In a fragment the setting must be in the fragment, since the check
 // cannot see its parent blocks.
 func checkResponderSet(c *Context, n *Node) {
 	args := n.Args()
@@ -100,11 +104,11 @@ func checkResponderSet(c *Context, n *Node) {
 		return
 	}
 	responder := responders[n.Name()]
-	if value, ok := settingFor(c, n, responder); ok && value != "" {
+	if _, ok := settingFor(c, n, responder); ok {
 		return
 	}
 	if n.Name() == "ssl_stapling" {
-		if file, ok := settingFor(c, n, "ssl_stapling_file"); ok && file != "" {
+		if _, ok := settingFor(c, n, "ssl_stapling_file"); ok {
 			return
 		}
 	}
@@ -158,6 +162,9 @@ func checkDestination(c *Context, n *Node, value string, upstreamName bool) {
 	target := parseDestination(value, n.Name() == "js_fetch_proxy")
 	switch {
 	case target.unix:
+		return
+	case target.variable != "" && target.inPort && (target.noScheme || schemelessTargets[n.Name()]):
+		c.Report(n, "%s %s has the $%s variable in its port after the host %s, and without a literal scheme:// nginx parses the whole filled-in value at run time, so the port, and where nginx connects, is only known then; write the port out, or %s", n.Name(), quoteValue(value), target.variable, quoteValue(target.host), allowIt("upstream-destination"))
 		return
 	case target.variable != "" && target.inScheme:
 		c.Report(n, "%s %s takes its scheme from the $%s variable, whose value can also supply the host, so where nginx connects is only known at run time; write the scheme out, or %s", n.Name(), quoteValue(value), target.variable, allowIt("upstream-destination"))
@@ -290,6 +297,9 @@ type destination struct {
 	// noScheme is set when the variable comes before the first / or ? of a value without a literal scheme://
 	noScheme bool
 
+	// inPort is set with noScheme when the variable follows a literal host and :, in the place of the port
+	inPort bool
+
 	// unix is set for a unix: target, which unix-socket-upstream checks
 	unix bool
 }
@@ -320,10 +330,16 @@ func parseDestination(value string, userinfo bool) destination {
 	}
 	if !scheme {
 		if name := firstVariable(value); name != "" && schemePrefix.MatchString(value) {
-			return destination{variable: name, inScheme: true}
+			target := destination{variable: name, inScheme: true}
+			target.host, target.bracketed, target.inPort = portForm(value)
+			return target
 		}
 		if name := variableBefore(value, "/?"); name != "" {
-			return destination{variable: name, inScheme: strings.Contains(value, "://"), noScheme: !strings.Contains(value, "://") && !strings.HasPrefix(value, "$")}
+			target := destination{variable: name, inScheme: strings.Contains(value, "://"), noScheme: !strings.Contains(value, "://") && !strings.HasPrefix(value, "$")}
+			if target.noScheme {
+				target.host, target.bracketed, target.inPort = portForm(value)
+			}
+			return target
 		}
 	}
 	if userinfo {
@@ -364,6 +380,27 @@ func parseDestination(value string, userinfo bool) destination {
 	}
 	return destination{host: host}
 }
+
+// portForm returns the host of a value written as a literal host, a : and then a variable, where the port goes, as in
+// backend:$port or [::1]:$port
+func portForm(value string) (host string, bracketed bool, ok bool) {
+	parts := analysis.Parse(value)
+	if len(parts) < 2 || parts[0].IsVar() || !parts[1].IsVar() {
+		return "", false, false
+	}
+	host, ok = strings.CutSuffix(parts[0].Text, ":")
+	switch {
+	case ok && strings.HasPrefix(host, "[") && strings.IndexByte(host, ']') == len(host)-1:
+		return host[1 : len(host)-1], true, true
+	case ok && host != "" && !strings.ContainsAny(host, ":[]/?"):
+		return host, false, true
+	}
+	return "", false, false
+}
+
+// schemelessTargets are the directives whose target is a host and port with no scheme, so in backend:$port the
+// variable is in the port rather than after a scheme
+var schemelessTargets = map[string]bool{"fastcgi_pass": true, "scgi_pass": true, "memcached_pass": true, "memc_pass": true, "redis_pass": true, "redis2_pass": true, "tunnel_pass": true, "server": true}
 
 // variableBefore returns the first variable in a value before the first literal byte of stop, or ""
 func variableBefore(value string, stop string) string {

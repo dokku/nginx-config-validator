@@ -613,7 +613,7 @@ var addHeaderRedefinition = wholeRule{
 					level.inherit = setting.Args()[0]
 				}
 			}
-			own := directNamed(children, "add_header")
+			own := withArgs(directNamed(children, "add_header"))
 			if len(own) == 0 {
 				if block != nil && level.inherit == "off" {
 					level.headers = nil
@@ -655,6 +655,18 @@ var addHeaderRedefinition = wholeRule{
 				own[0].Args()[0], block.Name(), dropped, allowIt("add-header-redefinition"))
 		})
 	},
+}
+
+// withArgs returns the statements that have arguments. nginx refuses a statement without the arguments its directive
+// needs, but the rules run before nginx does, so they skip such a statement rather than read arguments it lacks
+func withArgs(statements []*Node) []*Node {
+	kept := make([]*Node, 0, len(statements))
+	for _, statement := range statements {
+		if len(statement.Args()) > 0 {
+			kept = append(kept, statement)
+		}
+	}
+	return kept
 }
 
 // levelOf returns the headers in effect at a block, or at the nearest enclosing block that has them
