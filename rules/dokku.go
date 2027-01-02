@@ -200,7 +200,9 @@ var servePath = rule{
 		CWE:           "CWE-22",
 		Options: []Option{modeOption([]string{"paths", "deny"}, "paths contains values in paths.serve; deny allows only off"),
 			{Name: "runtime-files", Kind: "enum", Values: []string{"serve", "log"}, Default: "serve",
-				Summary: "log contains the pid and lock_file files nginx writes at startup strictly inside paths.log in paths mode, instead of in paths.serve"}},
+				Summary: "log contains the pid and lock_file files nginx writes at startup strictly inside paths.log in paths mode, instead of in paths.serve"},
+			{Name: "runtime-dirs", Kind: "list", Absolute: true,
+				Summary: "absolute directories the pid and lock_file files nginx writes at startup must be strictly inside in paths mode; when set, used instead of runtime-files"}},
 	},
 	statement: func(c *Context, n *Node) {
 		if !Checked(n) {
@@ -212,7 +214,7 @@ var servePath = rule{
 			}
 		}
 		for _, arg := range Args(c, n) {
-			if c.Option("mode") == "deny" && strings.HasSuffix(n.Name(), "_store") && arg.Value == "on" {
+			if c.Option("mode") == "deny" && directives.Categorized(n.Name(), "store-toggle") && arg.Value == "on" {
 				c.Report(n, "%s on is not allowed, since it saves responses under the root", n.Name())
 				continue
 			}
@@ -228,8 +230,8 @@ var servePath = rule{
 				c.Report(n, "%s %s may not start with a variable that holds the root itself", n.Name(), arg.Value)
 				continue
 			}
-			if c.Option("runtime-files") == "log" && directives.Categorized(n.Name(), "runtime-file") {
-				if ok, why := c.contained(arg.Parts, containment{dirs: c.Policy.Paths.Log, strict: true, node: n}); !ok {
+			if dirs := runtimeDirs(c); dirs != nil && directives.Categorized(n.Name(), "runtime-file") {
+				if ok, why := c.contained(arg.Parts, containment{dirs: dirs, strict: true, node: n}); !ok {
 					c.Report(n, "%s path %s is not allowed: %s", n.Name(), arg.Value, why)
 				}
 				continue
@@ -378,6 +380,18 @@ func checkReadArg(c *Context, n *Node, arg Arg, mode string) {
 	} else if len(analysis.Variables(parts)) == 0 {
 		c.allowRead(withoutVariables(parts))
 	}
+}
+
+// runtimeDirs returns the directories serve-path keeps the pid and lock_file files in: the runtime-dirs option, or
+// paths.log when runtime-files is log, or nil to judge them against paths.serve
+func runtimeDirs(c *Context) []string {
+	if dirs := c.ListOption("runtime-dirs"); len(dirs) > 0 {
+		return dirs
+	}
+	if c.Option("runtime-files") == "log" {
+		return c.Policy.Paths.Log
+	}
+	return nil
 }
 
 // specialLogFiles are log files outside the log directory that are always allowed

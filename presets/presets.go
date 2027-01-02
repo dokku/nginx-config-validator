@@ -169,7 +169,9 @@ type Sockets struct {
 	RestrictListen bool
 
 	// ListenAddresses are the addresses listen may name, such as dokku's bind addresses. With none, listen may only
-	// use the wildcard addresses
+	// use the wildcard addresses. The wildcard addresses are allowed either way, since a server on them cannot take
+	// connections to an address another server names, so an app can still listen on every address for its own servers
+	// when the operator set a bind address
 	ListenAddresses []string
 
 	// ListenPorts are the ports listen may use. With none, any port

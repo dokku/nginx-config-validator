@@ -29,6 +29,9 @@ type Option struct {
 	// Kind is "enum", "string" or "list"
 	Kind string `json:"kind"`
 
+	// Absolute is set for a list whose entries must be absolute paths, like the paths.* entries
+	Absolute bool `json:"absolute,omitempty"`
+
 	// Summary describes the option
 	Summary string `json:"summary"`
 }
@@ -564,8 +567,16 @@ func findOption(meta Meta, name string) (Option, bool) {
 func checkOptionValue(option Option, value any) error {
 	switch option.Kind {
 	case "list":
-		if _, ok := value.([]any); !ok {
+		list, ok := value.([]any)
+		if !ok {
 			return fmt.Errorf("must be a list")
+		}
+		if option.Absolute {
+			for _, entry := range list {
+				if s, ok := entry.(string); !ok || !strings.HasPrefix(s, "/") {
+					return fmt.Errorf("entries must be absolute paths, got %v", entry)
+				}
+			}
 		}
 		return nil
 	case "enum":

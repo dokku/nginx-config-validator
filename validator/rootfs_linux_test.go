@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -79,5 +80,31 @@ func TestRootFSTellsWhereAListingFoundSomethingElse(t *testing.T) {
 	}
 	if _, real, err := RootFS(root).(rootFS).readDirReal("missing"); err == nil || real != "" {
 		t.Errorf("listing nothing should fail without a path, got %q %v", real, err)
+	}
+}
+
+func TestRootFSRefusesADescriptorWithoutAPath(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	root := t.TempDir()
+	if err := os.Symlink("/proc/self/fd/"+strconv.Itoa(int(reader.Fd())), filepath.Join(root, "fd")); err != nil {
+		t.Fatal(err)
+	}
+	fsys := RootFS("/")
+	name := strings.TrimPrefix(filepath.Join(root, "fd"), "/")
+
+	_, err = paths.OpenRegular(fsys, name)
+	var found *paths.FoundError
+	if errors.As(err, &found) || errors.Is(err, paths.ErrOutsideRoot) || !errors.Is(err, paths.ErrNotRegular) {
+		t.Errorf("opening a pipe through /proc/self/fd should be a plain refusal, got %v", err)
+	}
+
+	_, real, err := fsys.(rootFS).readDirReal(name)
+	if err == nil || real != "" || errors.Is(err, paths.ErrOutsideRoot) {
+		t.Errorf("listing a pipe through /proc/self/fd should fail as if nothing were found, got %q %v", real, err)
 	}
 }

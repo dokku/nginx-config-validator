@@ -84,7 +84,9 @@ func (r rootFS) Lstat(name string) (fs.FileInfo, error) {
 }
 
 // OpenRegular opens a regular file, and returns an error wrapping paths.ErrNotRegular for anything else. The file it
-// returns implements paths.RealPather where the system can tell the path of an open file.
+// returns implements paths.RealPather where the system can tell the path of an open file. Something found at a path
+// that is not absolute, such as a pipe or socket a race pointed the open at through /proc/self/fd, is refused without
+// a paths.FoundError, as if nothing were there.
 func (r rootFS) OpenRegular(name string) (fs.File, error) {
 	if r.err != nil {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: r.err}
@@ -94,6 +96,9 @@ func (r rootFS) OpenRegular(name string) (fs.File, error) {
 	}
 	f, err := openRegular(filepath.Join(r.dir, filepath.FromSlash(name)))
 	var found *foundError
+	if errors.As(err, &found) && !filepath.IsAbs(found.real) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: found.err}
+	}
 	if errors.As(err, &found) {
 		real, rerr := rootPath(r.dir, found.real)
 		return nil, &fs.PathError{Op: "open", Path: name, Err: &paths.FoundError{RealPath: real, OutsideRoot: rerr != nil, Err: found.err}}
@@ -106,7 +111,8 @@ func (r rootFS) OpenRegular(name string) (fs.File, error) {
 
 // readDirReal lists a directory and returns the path it was listed at, with every symlink followed, as an absolute path
 // from the root of the filesystem, or an error wrapping errors.ErrUnsupported where the system cannot tell it. When
-// what was found is not a directory, the path is returned with the error.
+// what was found is not a directory, the path is returned with the error, unless that path is not absolute, such as
+// for a pipe or socket, which is reported as if nothing were found.
 func (r rootFS) readDirReal(name string) ([]fs.DirEntry, string, error) {
 	if r.err != nil {
 		return nil, "", &fs.PathError{Op: "readdir", Path: name, Err: r.err}
@@ -115,7 +121,7 @@ func (r rootFS) readDirReal(name string) ([]fs.DirEntry, string, error) {
 		return nil, "", &fs.PathError{Op: "readdir", Path: name, Err: fs.ErrInvalid}
 	}
 	entries, real, err := readDirAt(filepath.Join(r.dir, filepath.FromSlash(name)))
-	if real == "" {
+	if real == "" || !filepath.IsAbs(real) {
 		if err == nil {
 			err = errors.New("no path was found")
 		}

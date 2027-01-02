@@ -364,3 +364,34 @@ func TestSimulateStopsWithTheContext(t *testing.T) {
 		t.Fatalf("SimulateContext error = %v, want context.Canceled", err)
 	}
 }
+
+func TestThirdPartyUpstreamsRedirectAndReport(t *testing.T) {
+	config := loadText(t, "http {\n  server {\n    listen 80;\n    location /r/ {\n      redis_pass 127.0.0.1:6379;\n    }\n    location /m/ {\n      memc_pass 127.0.0.1:11211;\n    }\n    location /r2/ {\n      redis2_pass 127.0.0.1:6379;\n    }\n  }\n}\n")
+	for prefix, upstream := range map[string]string{"/r": "redis_pass 127.0.0.1:6379", "/m": "memc_pass 127.0.0.1:11211", "/r2": "redis2_pass 127.0.0.1:6379"} {
+		result, err := Simulate(config, Request{Port: 80, URI: prefix}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Status != 301 || result.Redirect != prefix+"/" {
+			t.Errorf("%s: status %d redirect %q, want a 301 to %s/", prefix, result.Status, result.Redirect, prefix)
+		}
+		result, err = Simulate(config, Request{Port: 80, URI: prefix + "/x"}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Upstream != upstream {
+			t.Errorf("%s/x: upstream = %q, want %q", prefix, result.Upstream, upstream)
+		}
+	}
+}
+
+func TestUpperCaseUnixListenIsIgnored(t *testing.T) {
+	config := loadText(t, "http {\n  server {\n    listen UNIX:/run/a.sock;\n    server_name a.test;\n  }\n  server {\n    listen 80;\n    server_name b.test;\n  }\n}\n")
+	result, err := Simulate(config, Request{Host: "b.test", Port: 80, URI: "/"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Server.Line != 6 {
+		t.Errorf("server = line %d, want the server on line 6", result.Server.Line)
+	}
+}

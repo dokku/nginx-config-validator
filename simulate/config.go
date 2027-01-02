@@ -20,6 +20,9 @@ var upstreamDirectives = map[string]bool{
 	"scgi_pass":      true,
 	"memcached_pass": true,
 	"grpc_pass":      true,
+	"redis_pass":     true,
+	"memc_pass":      true,
+	"redis2_pass":    true,
 }
 
 // notFollowedDirectives are the directives simulate reports but does not follow
@@ -265,7 +268,7 @@ func (m *model) addListen(srv *server, addr netip.Addr, port int, defaultServer 
 
 // parseListen reads the address of a listen directive. ok is false for a unix socket, which simulate ignores.
 func parseListen(value string) (addr netip.Addr, port int, ok bool, err error) {
-	if strings.HasPrefix(value, "unix:") {
+	if strings.HasPrefix(strings.ToLower(value), "unix:") {
 		return netip.Addr{}, 0, false, nil
 	}
 
