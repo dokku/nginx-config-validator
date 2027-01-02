@@ -583,10 +583,8 @@ func streamFamily(c *Context, n *Node) string {
 	if slices.Contains(c.Config.Root, "stream") {
 		return "stream\x00"
 	}
-	for p := n.enclosingBlock(); p != nil; p = p.enclosingBlock() {
-		if p.Name() == "stream" {
-			return "stream\x00"
-		}
+	if c.enclosing(n, "stream") != nil {
+		return "stream\x00"
 	}
 	return "http\x00"
 }

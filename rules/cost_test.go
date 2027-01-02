@@ -272,30 +272,52 @@ func TestSupersededFindingKeptWhenStricter(t *testing.T) {
 }
 
 func TestCaptureAnalysisCostStaysLinear(t *testing.T) {
-	var rewrites strings.Builder
-	rewrites.WriteString("server {\n")
-	for i := 0; i < 5000; i++ {
-		fmt.Fprintf(&rewrites, "  rewrite ^/r%d/([a-z]+)/([^/]*)$ /x/$1/$2;\n", i)
+	rewrites := func(n int) string {
+		var b strings.Builder
+		b.WriteString("server {\n")
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "  rewrite ^/r%d/([a-z]+)/([^/]*)$ /x/$1/$2;\n", i)
+		}
+		b.WriteString("  location /a {\n    root /srv/$1;\n  }\n}\n")
+		return b.String()
 	}
-	rewrites.WriteString("  location /a {\n    root /srv/$1;\n  }\n}\n")
-	var nested strings.Builder
-	nested.WriteString("server {\n  location /a {\n")
-	for i := 0; i < 100; i++ {
-		fmt.Fprintf(&nested, "    if ($uri ~ ^/%s[^/]x%s$) { return 404; }\n", strings.Repeat("(", 300), strings.Repeat(")", 300))
+	nested := func(n int) string {
+		var b strings.Builder
+		b.WriteString("server {\n  location /a {\n")
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "    if ($uri ~ ^/%s[^/]x%s$) { return 404; }\n", strings.Repeat("(", 300), strings.Repeat(")", 300))
+		}
+		b.WriteString("    root /srv/$1;\n  }\n}\n")
+		return b.String()
 	}
-	nested.WriteString("    root /srv/$1;\n  }\n}\n")
-	var wide strings.Builder
-	wide.WriteString("server {\n")
-	for i := 0; i < 100; i++ {
-		fmt.Fprintf(&wide, "  rewrite ^/%d/%s$ /x/$1/$9;\n", i, strings.Repeat("([^/]*)/", 509))
+	wide := func(n int) string {
+		var b strings.Builder
+		b.WriteString("server {\n")
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "  rewrite ^/%d/%s$ /x/$1/$9;\n", i, strings.Repeat("([^/]*)/", 509))
+		}
+		b.WriteString("  location /a {\n    root /srv/$1;\n  }\n}\n")
+		return b.String()
 	}
-	wide.WriteString("  location /a {\n    root /srv/$1;\n  }\n}\n")
+	sizes := map[string]int{"rewrites": 1250, "nested": 25, "wide": 25}
+	configs := map[string]func(int) string{"rewrites": rewrites, "nested": nested, "wide": wide}
 	for _, id := range []string{"unsafe-path-variable", "dot-segment-in-path", "unsafe-regex-capture"} {
-		for name, config := range map[string]string{"rewrites": rewrites.String(), "nested": nested.String(), "wide": wide.String()} {
-			start := time.Now()
-			checkConfig(t, isolated(id), "http", config, nil)
-			if elapsed := time.Since(start); elapsed > 3*time.Second {
-				t.Errorf("%s: %s took %v", id, name, elapsed)
+		for name, config := range configs {
+			timed := func(n int) time.Duration {
+				text := config(n)
+				best := time.Duration(0)
+				for i := 0; i < 2; i++ {
+					start := time.Now()
+					checkConfig(t, isolated(id), "http", text, nil)
+					if elapsed := time.Since(start); best == 0 || elapsed < best {
+						best = elapsed
+					}
+				}
+				return best
+			}
+			small, large := timed(sizes[name]), timed(4*sizes[name])
+			if large > 8*small+100*time.Millisecond {
+				t.Errorf("%s: %s took %v at 4 times the size, against %v, which grows faster than linearly", id, name, large, small)
 			}
 		}
 	}
@@ -485,5 +507,59 @@ func TestDeepBlocksAreWalkedOnce(t *testing.T) {
 		if *visits > 3*4*(2*depth+1) {
 			t.Errorf("%s was worked out %d times, want a few times per block", what, *visits)
 		}
+	}
+}
+
+// TestDeepTLSBlocksAreWalkedOnce checks that tls-floor and the upstream rules look up the settings and the block a
+// statement is in without walking up to the top level from every deeply nested location
+func TestDeepTLSBlocksAreWalkedOnce(t *testing.T) {
+	const depth = 8000
+	visits, restore := rules.CountVisits("tls-floor.settings")
+	defer restore()
+	p, _ := presets.Named("strict")
+	for _, rule := range rules.Catalog() {
+		config := p.Rules[rule.Meta().ID]
+		config.Action = policy.ActionWarn
+		p.Rules[rule.Meta().ID] = config
+	}
+	p.TLS = &policy.TLS{RequireUpstreamVerify: true}
+	limits := validator.DefaultLimits
+	limits.MaxBlockDepth = 2*depth + 10
+	limits.MaxFindings = 1 << 30
+	config := func(nested bool) string {
+		var b strings.Builder
+		b.WriteString("server {\nlisten 443 ssl;\n")
+		for i := 0; i < depth; i++ {
+			b.WriteString("location /a {\nproxy_ssl_verify on;\ngrpc_pass grpcs://app.internal;\nresolver 127.0.0.1;\n")
+			if !nested {
+				b.WriteString("}\n")
+			}
+		}
+		if nested {
+			b.WriteString(strings.Repeat("}\n", depth))
+		}
+		b.WriteString("}\n")
+		return b.String()
+	}
+	timed := func(nested bool) time.Duration {
+		best := time.Duration(0)
+		for i := 0; i < 2; i++ {
+			start := time.Now()
+			checkConfigWith(t, p, "http", config(nested), limits)
+			if elapsed := time.Since(start); best == 0 || elapsed < best {
+				best = elapsed
+			}
+		}
+		return best
+	}
+	flat := timed(false)
+	*visits = 0
+	nested := timed(true)
+	t.Logf("flat %v, nested %v", flat, nested)
+	if nested > 2*flat+200*time.Millisecond {
+		t.Errorf("%d nested locations took %v, against %v side by side", depth, nested, flat)
+	}
+	if *visits > 2*4*(depth+2) {
+		t.Errorf("the tls settings were gathered %d times, want a few times per block", *visits)
 	}
 }

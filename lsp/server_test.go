@@ -737,3 +737,23 @@ func TestErrorDiagnosticsAreEscaped(t *testing.T) {
 		t.Errorf("the error diagnostic should escape the file name: %q", message)
 	}
 }
+
+func TestLogMessagesAreEscaped(t *testing.T) {
+	c := startServer(t, "version: 1\n", Options{})
+	change := `{"textDocument":{"uri":"file:///tmp/a%E2%80%AE%0Afake//x.conf","version":2},"contentChanges":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"text":"x"}]}`
+	if err := c.conn.Notify(context.Background(), protocol.MethodTextDocumentDidChange, jsonrpc2.RawMessage(change)); err != nil {
+		t.Fatal(err)
+	}
+	escaped := false
+	for !escaped {
+		select {
+		case message := <-c.logs:
+			if strings.ContainsAny(message, "\u202e\n") {
+				t.Fatalf("log message %q holds a raw control or bidi character", message)
+			}
+			escaped = strings.Contains(message, `a\u{202E}\x0afake`)
+		case <-time.After(5 * time.Second):
+			t.Fatal("the check error naming the decoded path was not logged")
+		}
+	}
+}
