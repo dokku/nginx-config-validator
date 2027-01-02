@@ -187,6 +187,24 @@ func TestCheckRefusesBadInput(t *testing.T) {
 	}
 }
 
+// TestCheckReadsLikeNginx checks that configs are read through nginx's read buffer: a 3000 byte parameter and a Lua
+// string of 3000 bytes are accepted, as nginx accepts them, and a parameter that fills the 4096 byte buffer is refused
+// with nginx's message
+func TestCheckReadsLikeNginx(t *testing.T) {
+	root := writeFiles(t, map[string]string{
+		"long.conf":   "add_header X-Long " + strings.Repeat("a", 3000) + ";\n",
+		"lua.conf":    "content_by_lua_block {\n  local s = \"" + strings.Repeat("a", 3000) + "\"\n}\n",
+		"buffer.conf": "add_header X-Long " + strings.Repeat("a", 4096) + ";\n",
+	})
+	for entry, want := range map[string]string{"long.conf": "", "lua.conf": "", "buffer.conf": `too long parameter "aaaaaaaaaa..." started`} {
+		seen := []string{}
+		_, err := check(t, root, Input{Entry: filepath.Join(root, entry), Context: "location", ConfRoot: root}, recordRule{seen: &seen}, DefaultLimits)
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: got %v, want %q", entry, err, want)
+		}
+	}
+}
+
 func TestCheckCaptureContextIsNotChecked(t *testing.T) {
 	root := writeFiles(t, map[string]string{"app.conf": "x;\n", "other.conf": "refuse_me;\n"})
 	seen := []string{}
@@ -337,13 +355,19 @@ func TestCheckBlockDepthAboveTheParserDefault(t *testing.T) {
 	}
 }
 
-func TestCheckRefusesALongOpenLuaString(t *testing.T) {
-	body := "content_by_lua_block {\n  local s = \"" + strings.Repeat("{}", 1500) + "\n}\n"
+// TestCheckReadsALongOpenLuaStringLikeNginx checks that a Lua string left open past the module's read window is read as
+// lua-nginx-module reads it, skipping the unclosed quote and reading the braces after it, so the block ends where
+// nginx ends it and the statement after it is read
+func TestCheckReadsALongOpenLuaStringLikeNginx(t *testing.T) {
+	body := "content_by_lua_block {\n  local s = \"" + strings.Repeat("{}", 1500) + "\n}\nrefuse_me;\n"
 	root := writeFiles(t, map[string]string{"app.conf": body})
 	seen := []string{}
-	_, err := check(t, root, Input{Entry: filepath.Join(root, "app.conf"), Context: "location", ConfRoot: root}, recordRule{seen: &seen}, DefaultLimits)
-	if err == nil || !strings.Contains(err.Error(), "cannot be checked") {
-		t.Errorf("a Lua string left open past the parser's read window should fail the check, got %v", err)
+	report, err := check(t, root, Input{Entry: filepath.Join(root, "app.conf"), Context: "location", ConfRoot: root}, recordRule{seen: &seen}, DefaultLimits)
+	if err != nil {
+		t.Fatalf("a Lua string left open past the read window should be read as nginx reads it, got %v", err)
+	}
+	if got := strings.Join(seen, ","); got != "http/server/location:content_by_lua_block,http/server/location:refuse_me" || report.Allowed {
+		t.Errorf("the statement after the Lua block should be read and refused, got %s, allowed %v", got, report.Allowed)
 	}
 }
 

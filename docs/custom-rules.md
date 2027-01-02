@@ -31,7 +31,7 @@ The expression sees one statement at a time:
 | `name` | `string` | The directive name |
 | `args` | `list(string)` | The arguments, with quotes removed |
 | `file` | `string` | The absolute path of the file the statement is in |
-| `line` | `int` | The line the statement starts on |
+| `line` | `int` | The line the statement starts on, as nginx counts it, which can be lower than the real line after a Lua block (see the README) |
 | `block_path` | `list(string)` | The enclosing blocks, outermost first, starting with the blocks of the check's context. For a `server` fragment, a statement in a `location` has `["http", "server", "location"]` |
 
 Only CEL's standard functions and macros are available, such as `size`, `startsWith`, `endsWith`, `contains`, `matches`, `in`, `exists` and `all`.

@@ -284,8 +284,14 @@ func TestCaptureAnalysisCostStaysLinear(t *testing.T) {
 		fmt.Fprintf(&nested, "    if ($uri ~ ^/%s[^/]x%s$) { return 404; }\n", strings.Repeat("(", 300), strings.Repeat(")", 300))
 	}
 	nested.WriteString("    root /srv/$1;\n  }\n}\n")
+	var wide strings.Builder
+	wide.WriteString("server {\n")
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&wide, "  rewrite ^/%d/%s$ /x/$1/$9;\n", i, strings.Repeat("([^/]*)/", 509))
+	}
+	wide.WriteString("  location /a {\n    root /srv/$1;\n  }\n}\n")
 	for _, id := range []string{"unsafe-path-variable", "dot-segment-in-path", "unsafe-regex-capture"} {
-		for name, config := range map[string]string{"rewrites": rewrites.String(), "nested": nested.String()} {
+		for name, config := range map[string]string{"rewrites": rewrites.String(), "nested": nested.String(), "wide": wide.String()} {
 			start := time.Now()
 			checkConfig(t, isolated(id), "http", config, nil)
 			if elapsed := time.Since(start); elapsed > 3*time.Second {
