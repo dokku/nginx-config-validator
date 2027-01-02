@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -27,7 +28,6 @@ func TestExitCodes(t *testing.T) {
 	unknownRule := writeFile(t, dir, "unknown.yml", "version: 1\nrules:\n  no-such-rule: {action: off}\n")
 	config := writeFile(t, dir, "app.conf", "server {\n  listen 80;\n}\n")
 	broken := writeFile(t, dir, "broken.conf", "server {\n")
-	tooMany := writeFile(t, dir, "many.conf", strings.Repeat("x;\n", validator.DefaultLimits.MaxStatements+1))
 	injected := writeFile(t, dir, "injected.conf", "server {\n  location / {\n    add_header X-Uri $uri;\n  }\n}\n")
 
 	cases := map[string]struct {
@@ -43,8 +43,6 @@ func TestExitCodes(t *testing.T) {
 		"unknown rule":       {[]string{"check", "--policy", unknownRule, config}, 3},
 		"missing policy":     {[]string{"check", "--policy", filepath.Join(dir, "none.yml"), config}, 3},
 		"check parse error":  {[]string{"check", "--policy", policy, broken}, 3},
-		"statement limit":    {[]string{"check", "--policy", policy, "--context", "location", tooMany}, 3},
-		"dump statements":    {[]string{"dump", tooMany}, 3},
 		"missing file":       {[]string{"check", "--policy", policy, filepath.Join(dir, "none.conf")}, 3},
 		"unknown context":    {[]string{"check", "--policy", policy, "--context", "upstream", config}, 3},
 		"no policy flag":     {[]string{"check", config}, 2},
@@ -100,6 +98,40 @@ func TestExitCodes(t *testing.T) {
 	}
 }
 
+// TestLimitsStopTheCommands checks that check, parse and dump exit 3 with the limit's own message when a config passes
+// the statement, token or statement token limit. The token limit is raised for the statement limit cases, since a
+// config over the default statement limit is over the default token limit too
+func TestLimitsStopTheCommands(t *testing.T) {
+	dir := t.TempDir()
+	policy := writeFile(t, dir, "policy.yml", "version: 1\n")
+	limits := validator.DefaultLimits
+	files := map[string]string{
+		"statements": writeFile(t, dir, "statements.conf", strings.Repeat("x;\n", limits.MaxStatements+1)),
+		"tokens":     writeFile(t, dir, "tokens.conf", strings.Repeat(strings.Repeat("x ", 99)+"x;\n", limits.MaxTokens/100+1)),
+		"long":       writeFile(t, dir, "long.conf", strings.Repeat("x ", limits.MaxStatementTokens)+"x;\n"),
+	}
+	messages := map[string]string{
+		"statements": fmt.Sprintf("more than %d statements", limits.MaxStatements),
+		"tokens":     fmt.Sprintf("may hold more than %d tokens", limits.MaxTokens),
+		"long":       fmt.Sprintf("more than %d", limits.MaxStatementTokens),
+	}
+	for name, file := range files {
+		for _, args := range [][]string{{"check", "--policy", policy, "--context", "location", file}, {"parse", file}, {"dump", file}} {
+			t.Run(name+" "+args[0], func(t *testing.T) {
+				if name == "statements" {
+					validator.DefaultLimits.MaxTokens = 2 * limits.MaxStatements
+					defer func() { validator.DefaultLimits = limits }()
+				}
+				code := 0
+				stderr := captureStderr(t, func() { code = Run(args) })
+				if code != 3 || !strings.Contains(stderr, messages[name]) {
+					t.Errorf("Run(%v) = %d with %q, want 3 with %q", args, code, stderr, messages[name])
+				}
+			})
+		}
+	}
+}
+
 func TestPresetsShowPrintsAPolicy(t *testing.T) {
 	for _, name := range presets.Names {
 		out := captureStdout(t, func() {
@@ -116,6 +148,26 @@ func TestPresetsShowPrintsAPolicy(t *testing.T) {
 			t.Errorf("presets show %s printed a different policy:\n%s", name, out)
 		}
 	}
+}
+
+// captureStderr returns what a function writes to standard error
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := os.Stderr
+	os.Stderr = w
+	done := make(chan string)
+	go func() {
+		data, _ := io.ReadAll(r)
+		done <- string(data)
+	}()
+	defer func() { os.Stderr = stderr }()
+	fn()
+	w.Close()
+	return <-done
 }
 
 // captureStdout returns what a function writes to standard output
