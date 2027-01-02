@@ -78,13 +78,10 @@ func isStartupCode(name string) bool {
 	return len(directives.Lookup(name)) == 0 && (strings.HasPrefix(name, "perl") || strings.HasPrefix(name, "init_by_lua"))
 }
 
-// isScripting returns whether a directive runs Lua or njs code: a directive tagged scripting, any njs directive, as
-// dokku matched them, or a directive outside the tables named like a Lua handler
+// isScripting returns whether a directive runs Lua or njs code or tunes how it runs: a directive tagged scripting, or
+// any directive named like an njs or Lua directive, as dokku matched them, such as access_by_lua_no_postpone
 func isScripting(name string) bool {
-	if directives.Categorized(name, "scripting") || strings.HasPrefix(name, "js_") {
-		return true
-	}
-	return len(directives.Lookup(name)) == 0 && strings.Contains(name, "_by_lua")
+	return directives.Categorized(name, "scripting") || strings.HasPrefix(name, "js_") || strings.Contains(name, "_by_lua")
 }
 
 var includeArguments = rule{

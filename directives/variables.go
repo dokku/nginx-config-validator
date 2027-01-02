@@ -77,3 +77,19 @@ func FixedVariable(name string, stream bool, minVersion string) bool {
 	}
 	return true
 }
+
+// BuiltinName returns whether nginx defines a variable under this name in any release read, either exactly, changeable
+// or not, or as a prefix variable such as http_ that stands for every name starting with it. Names are compared
+// without case, as nginx does.
+func BuiltinName(name string, stream bool) bool {
+	lower := strings.ToLower(name)
+	for _, v := range builtinVariables {
+		if v.Stream != stream {
+			continue
+		}
+		if v.Prefix && strings.HasPrefix(lower, v.Name) || !v.Prefix && lower == v.Name {
+			return true
+		}
+	}
+	return false
+}
