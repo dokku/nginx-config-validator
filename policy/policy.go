@@ -487,10 +487,10 @@ func isVersion(value string) bool {
 // TLSProtocols are the protocol names nginx accepts, oldest first
 var TLSProtocols = []string{"SSLv2", "SSLv3", "TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"}
 
-// isTLSProtocol returns whether a value is a protocol name tls.min may use
+// isTLSProtocol returns whether a value is a protocol name tls.min may use, compared without case as nginx does
 func isTLSProtocol(value string) bool {
 	for _, protocol := range TLSProtocols[1:] {
-		if value == protocol {
+		if strings.EqualFold(value, protocol) {
 			return true
 		}
 	}

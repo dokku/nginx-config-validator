@@ -1,0 +1,17 @@
+[
+  {
+    "since": "1.9.1",
+    "protocols": ["TLSv1", "TLSv1.1", "TLSv1.2"],
+    "source": "https://github.com/nginx/nginx/commit/724f0f028eabc32a343c4c43f38450963f623ad2"
+  },
+  {
+    "since": "1.23.4",
+    "protocols": ["TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"],
+    "source": "https://github.com/nginx/nginx/commit/7b24b93d67daa9c16d665129fd5d3e7dbc583e4f"
+  },
+  {
+    "since": "1.27.3",
+    "protocols": ["TLSv1.2", "TLSv1.3"],
+    "source": "https://github.com/nginx/nginx/commit/476d6526b2e8297025c608425f4cad07b4f65990"
+  }
+]

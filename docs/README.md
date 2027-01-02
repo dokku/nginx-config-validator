@@ -47,6 +47,7 @@
 | [timeout-range](rules/timeout-range.md) | low | refuse |
 | [upstream-destination](rules/upstream-destination.md) | high | refuse |
 | [resolver-not-allowed](rules/resolver-not-allowed.md) | high | refuse |
+| [tls-floor](rules/tls-floor.md) | medium | refuse |
 
 ## gixy-style checks
 

@@ -4,7 +4,7 @@ Checks an nginx config, or a fragment of one, against a policy, as a Go SDK and 
 
 It decides whether a config is allowed by the policy. It does not decide whether nginx accepts the config, and the SDK never runs nginx. The CLI can run `nginx -t` in a throwaway container when asked, after the policy allows the config. Configs are parsed with [nginx-config-parser](https://github.com/dokku/nginx-config-parser).
 
-This is early work. It has the path, include and directive rules dokku uses for app configs, rules that keep a config to the directive tables, as ingress-nginx and other controllers do, checks for config mistakes in the style of gixy, and [presets](docs/presets.md): `standard` and `strict`, and two for dokku. It also has rules that warn about deprecated directives, modules a distro does not package and nginx security advisories, for the nginx releases the policy names. The rules that keep configs apart from each other and check TLS are not written yet.
+This is early work. It has the path, include and directive rules dokku uses for app configs, rules that keep a config to the directive tables, as ingress-nginx and other controllers do, checks for config mistakes in the style of gixy, and [presets](docs/presets.md): `standard` and `strict`, and two for dokku. It also has rules that warn about deprecated directives, modules a distro does not package and nginx security advisories, for the nginx releases the policy names. The rules that keep configs apart from each other are not written yet.
 
 ## Install
 

@@ -109,6 +109,8 @@ func TestStandardAndStrict(t *testing.T) {
 		{Standard(), "resolver-not-allowed", policy.ActionOff},
 		{Strict(), "upstream-destination", policy.ActionRefuse},
 		{Strict(), "resolver-not-allowed", policy.ActionRefuse},
+		{Standard(), "tls-floor", policy.ActionOff},
+		{Strict(), "tls-floor", policy.ActionRefuse},
 	}
 	for _, tc := range cases {
 		rule, ok := rules.Find(tc.rule)
@@ -124,6 +126,12 @@ func TestStandardAndStrict(t *testing.T) {
 	}
 	if got := Standard().Deny.Modules; len(got) != 1 || got[0] != "perl" {
 		t.Errorf("standard should deny perl, got %v", got)
+	}
+	if tls := Standard().TLS; tls != nil {
+		t.Errorf("standard should leave the tls section out, got %+v", tls)
+	}
+	if tls := Strict().TLS; tls == nil || tls.Min != "TLSv1.2" || !tls.RequireUpstreamVerify {
+		t.Errorf("strict should set a TLSv1.2 floor and require upstream verification, got %+v", tls)
 	}
 }
 
