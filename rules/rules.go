@@ -364,6 +364,11 @@ func (c *Context) Findings() []Finding {
 	return findings
 }
 
+// FindingCount returns how many findings were reported so far, kept or left out
+func (c *Context) FindingCount() int {
+	return len(c.findings) + c.dropped
+}
+
 // LimitFindings sets how many findings the check keeps. Once that many are kept, a refusal replaces the latest kept
 // finding that does not refuse, and every other finding is counted, not kept, so refusals are kept before warnings.
 func (c *Context) LimitFindings(max int) {

@@ -136,7 +136,7 @@ func (c *LSPCommand) run(ctx context.Context) error {
 		_ = writer.CloseWithError(err)
 	}()
 
-	overlay := lsp.NewOverlay(os.DirFS("/").(fs.ReadLinkFS))
+	overlay := lsp.NewOverlay(validator.RootFS("/").(fs.ReadLinkFS))
 	err = lsp.Serve(ctx, stdio{reader: reader, Writer: stdout}, overlay, lsp.Options{
 		Policy:   p,
 		Context:  c.context,
