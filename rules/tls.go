@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"maps"
 	"strconv"
 	"strings"
 
@@ -178,14 +179,22 @@ func sharesTLSSocket(c *Context, n *Node, address string) bool {
 	return sockets[socketKey(c, n, address)]
 }
 
-// socketKey names the module and socket a listen uses: the path of a unix socket, or the address family, address
-// and port, since nginx keeps [::] and the IPv4 wildcard apart
+// socketKey names the module and socket a listen uses: the innermost stream or mail block, else the fragment's
+// context, then the path of a unix socket, or the address family, address and port, since nginx keeps [::] and the
+// IPv4 wildcard apart
 func socketKey(c *Context, n *Node, address string) string {
 	module := "http"
-	for _, name := range n.BlockPath(c.Config.Root) {
+	for _, name := range c.Config.Root {
 		if name == "stream" || name == "mail" {
 			module = name
 		}
+	}
+	stream, mail := c.enclosing(n, "stream"), c.enclosing(n, "mail")
+	switch {
+	case stream != nil && (mail == nil || stream.Depth() > mail.Depth()):
+		module = "stream"
+	case mail != nil:
+		module = "mail"
 	}
 	if path, ok := strings.CutPrefix(address, "unix:"); ok {
 		return module + "\x00unix\x00" + path
@@ -345,37 +354,58 @@ func checkUpstreamVerifyAt(c *Context, n *Node, start *Node, directive string, i
 var settingsTracked = slices.Concat(protocolDirectives, verifyDirectives, switchDirectives)
 
 // settingFrom returns the statement that sets a directive for the statements directly in a block: the last one
-// directly in it, else in the enclosing blocks, else at the top level, or nil. start nil is the top level. Each
-// block's settings are gathered once per check.
+// directly in it, else in the enclosing blocks, else at the top level, or nil. start nil is the top level. The
+// settings in effect at each block are worked out once per check, from those of the block enclosing it, so a deep
+// block does not walk up to the top level on every lookup.
 func settingFrom(c *Context, start *Node, directive string) *Node {
-	settings, ok := c.Data["tls-floor.settings"].(map[*Node]map[string]*Node)
+	return effectiveTLSSettings(c, start)[directive]
+}
+
+// effectiveTLSSettings returns the settingsTracked statements in effect at a block, nil standing for the top level:
+// its own, over those in effect at the block enclosing it
+func effectiveTLSSettings(c *Context, block *Node) map[string]*Node {
+	known, ok := c.Data["tls-floor.settings"].(map[*Node]map[string]*Node)
 	if !ok {
-		settings = map[*Node]map[string]*Node{}
-		c.Data["tls-floor.settings"] = settings
+		known = map[*Node]map[string]*Node{}
+		c.Data["tls-floor.settings"] = known
 	}
-	for block := start; ; block = block.enclosingBlock() {
-		own, ok := settings[block]
-		if !ok {
-			own = map[string]*Node{}
-			children := c.Config.Nodes
-			if block != nil {
-				children = block.Children
-			}
-			for _, child := range DirectChildren(children) {
-				countVisit("tls-floor.settings")
-				if Checked(child) && slices.Contains(settingsTracked, child.Name()) {
-					own[child.Name()] = child
+	chain := []*Node{}
+	var inherited map[string]*Node
+	for b := block; ; b = b.enclosingBlock() {
+		if settings, ok := known[b]; ok {
+			inherited = settings
+			break
+		}
+		chain = append(chain, b)
+		if b == nil {
+			break
+		}
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		b := chain[i]
+		children := c.Config.Nodes
+		if b != nil {
+			children = b.Children
+		}
+		settings := inherited
+		copied := false
+		for _, child := range DirectChildren(children) {
+			countVisit("tls-floor.settings")
+			if Checked(child) && slices.Contains(settingsTracked, child.Name()) {
+				if !copied {
+					settings = maps.Clone(inherited)
+					if settings == nil {
+						settings = map[string]*Node{}
+					}
+					copied = true
 				}
+				settings[child.Name()] = child
 			}
-			settings[block] = own
 		}
-		if setting := own[directive]; setting != nil {
-			return setting
-		}
-		if block == nil {
-			return nil
-		}
+		known[b] = settings
+		inherited = settings
 	}
+	return inherited
 }
 
 // cipherElements splits an OpenSSL cipher list the way OpenSSL reads it (ssl_cipher_process_rulestr): on :, spaces,

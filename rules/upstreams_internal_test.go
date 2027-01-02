@@ -1,6 +1,9 @@
 package rules
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestNginxIPv4ReadsHostsAsNginxDoes(t *testing.T) {
 	for host, want := range map[string]string{
@@ -100,5 +103,25 @@ func TestASCIIFolding(t *testing.T) {
 	}
 	if isASCII("metadata.google.\u0130nternal") || !isASCII("metadata.google.internal") {
 		t.Error("isASCII is wrong")
+	}
+}
+
+func TestSocketKeyUsesTheInnermostModuleBlock(t *testing.T) {
+	for _, tc := range []struct {
+		outer, inner string
+		root         []string
+	}{
+		{outer: "stream", inner: "mail"},
+		{outer: "mail", inner: "stream"},
+		{outer: "http", inner: "stream", root: []string{"mail"}},
+	} {
+		outer := NewNode(statement(tc.outer), nil, false, false)
+		inner := NewNode(statement(tc.inner), outer, false, false)
+		server := NewNode(statement("server"), inner, false, false)
+		listen := NewNode(statement("listen", "443", "ssl"), server, false, false)
+		c := &Context{Config: &Config{Root: tc.root}, Data: map[string]any{}}
+		if got := socketKey(c, listen, "443"); !strings.HasPrefix(got, tc.inner+"\x00") {
+			t.Errorf("%s in %s: got key %q, want it keyed by %s", tc.inner, tc.outer, got, tc.inner)
+		}
 	}
 }

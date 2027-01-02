@@ -147,13 +147,14 @@ func Serve(ctx context.Context, stream io.ReadWriteCloser, overlay *Overlay, opt
 func (s *Server) handle(ctx context.Context, req *jsonrpc2.Request) (any, error) {
 	result, err := s.dispatch(ctx, req)
 	if err != nil && !req.IsCall() {
-		s.logMessage(ctx, protocol.MessageTypeError, fmt.Sprintf("%s: %v", req.Method(), err))
+		s.logMessage(ctx, protocol.MessageTypeError, textescape.ErrorText(fmt.Errorf("%s: %w", req.Method(), err)))
 		return nil, nil
 	}
 	return result, err
 }
 
-// logMessage sends a message to the client's log. A message that cannot be sent is dropped.
+// logMessage sends a message to the client's log. A message that cannot be sent is dropped. The message must already
+// be escaped (textescape.Message or textescape.ErrorText), since it can hold document uris and error text.
 func (s *Server) logMessage(ctx context.Context, kind protocol.MessageType, message string) {
 	_ = s.conn.Notify(ctx, protocol.MethodWindowLogMessage, &protocol.LogMessageParams{
 		Type:    kind,
@@ -206,7 +207,7 @@ func (s *Server) dispatch(ctx context.Context, req *jsonrpc2.Request) (any, erro
 			}
 		}
 		if partial {
-			s.logMessage(ctx, protocol.MessageTypeWarning, fmt.Sprintf("%s: a change to part of the document cannot be applied, so it is checked as saved on disk", params.TextDocument.URI))
+			s.logMessage(ctx, protocol.MessageTypeWarning, textescape.Message(fmt.Sprintf("%s: a change to part of the document cannot be applied, so it is checked as saved on disk", params.TextDocument.URI)))
 		}
 		return nil, s.update(params.TextDocument.URI, &params.TextDocument.Version, text, partial, updateChange)
 	case protocol.MethodTextDocumentDidSave:
@@ -488,11 +489,11 @@ func (s *Server) work(ctx context.Context) {
 func (s *Server) checkSafely(ctx context.Context, doc uri.URI, version int32, transient bool, gens map[string]uint64) {
 	defer func() {
 		if r := recover(); r != nil {
-			s.logMessage(context.Background(), protocol.MessageTypeError, fmt.Sprintf("%s: the check failed: %v", doc, r))
+			s.logMessage(context.Background(), protocol.MessageTypeError, textescape.Message(fmt.Sprintf("%s: the check failed: %v", doc, r)))
 		}
 	}()
 	if err := s.check(ctx, doc, version, transient, gens); err != nil {
-		s.logMessage(context.Background(), protocol.MessageTypeError, fmt.Sprintf("%s: %v", doc, err))
+		s.logMessage(context.Background(), protocol.MessageTypeError, textescape.ErrorText(fmt.Errorf("%s: %w", doc, err)))
 	}
 }
 
