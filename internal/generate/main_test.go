@@ -76,3 +76,51 @@ func TestReadNginxReadsAddedVariables(t *testing.T) {
 		t.Errorf("readNginx did not read invalid_referer: %+v", variables)
 	}
 }
+
+func TestReadModuleSkipsTestSources(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	dir := t.TempDir()
+	command := func(name string) string {
+		return "static ngx_command_t  ngx_x_commands[] = {\n    { ngx_string(\"" + name + "\"),\n      NGX_HTTP_LOC_CONF|NGX_CONF_FLAG,\n      ngx_conf_set_flag_slot,\n      NGX_HTTP_LOC_CONF_OFFSET,\n      0,\n      NULL },\n    ngx_null_command\n};\n"
+	}
+	files := map[string]string{
+		"src/ngx_http_x_module.c":                command("x_real"),
+		"t/data/fake-shm-module/ngx_http_fake.c": command("x_fake_t"),
+		"test/ngx_http_fake.c":                   command("x_fake_test"),
+		"src/tests/ngx_http_fake.c":              command("x_fake_tests"),
+		"contest/ngx_http_contest_module.c":      command("x_contest"),
+		"src/t.c":                                command("x_t_file"),
+	}
+	for name, source := range files {
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"add", "."},
+		{"-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "x"},
+	} {
+		if _, err := git(dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	table := map[string]*entry{}
+	if _, err := readModule(table, "x", dir); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, e := range table {
+		names[e.Name] = true
+	}
+	want := map[string]bool{"x_real": true, "x_contest": true, "x_t_file": true}
+	if !reflect.DeepEqual(names, want) {
+		t.Errorf("readModule read %v, want %v", names, want)
+	}
+}

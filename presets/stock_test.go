@@ -2,8 +2,10 @@ package presets_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dokku/nginx-config-validator/policy"
@@ -132,6 +134,25 @@ func TestStrictChecksUpstreamsAndResolvers(t *testing.T) {
 					t.Errorf("allowed = %t, want %t: %+v", report.Allowed, want, report.Findings)
 				}
 			})
+		}
+	}
+}
+
+func TestRedisPassWithAVariable(t *testing.T) {
+	for name, message := range map[string]string{"standard": "unix-socket-upstream", "strict": "takes its host from the $backend variable, so where nginx connects is only known at run time"} {
+		p, _ := presets.Named(name)
+		dir := t.TempDir()
+		entry := filepath.Join(dir, "nginx.conf")
+		config := "server {\n  location / {\n    set $redis_key $uri;\n    redis_pass $backend;\n  }\n}\n"
+		if err := os.WriteFile(entry, []byte(config), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		report, err := validator.Check(context.Background(), validator.Input{FS: os.DirFS("/"), Entry: entry, Context: "http", ConfRoot: dir}, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.Allowed || !strings.Contains(fmt.Sprintf("%+v", report.Findings), message) {
+			t.Errorf("%s: want redis_pass with a variable refused with %q, got %+v", name, message, report.Findings)
 		}
 	}
 }
