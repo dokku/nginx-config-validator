@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"maps"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -115,41 +116,62 @@ func checkResponderSet(c *Context, n *Node) {
 var ocspSettings = []string{"ssl_stapling_responder", "ssl_ocsp_responder", "ssl_stapling_file"}
 
 // settingFor returns the first argument of the nearest setting of a directive for a node, directly in its block, in
-// an enclosing block or at the top level, as nginx merges a child's setting over its parent's even when empty. Each
-// block's settings are gathered once per check.
+// an enclosing block or at the top level, as nginx merges a child's setting over its parent's even when empty. The
+// settings in effect at each block are worked out once per check, from its own and those of the block enclosing it.
 func settingFor(c *Context, n *Node, directive string) (string, bool) {
-	settings, ok := c.Data["upstream-destination.responders"].(map[*Node]map[string]string)
+	value, ok := effectiveSettings(c, n.enclosingBlock())[directive]
+	return value, ok
+}
+
+// effectiveSettings returns the OCSP settings in effect at a block, nil standing for the top level: its own, over
+// those in effect at the block enclosing it
+func effectiveSettings(c *Context, block *Node) map[string]string {
+	known, ok := c.Data["upstream-destination.responders"].(map[*Node]map[string]string)
 	if !ok {
-		settings = map[*Node]map[string]string{}
-		c.Data["upstream-destination.responders"] = settings
+		known = map[*Node]map[string]string{}
+		c.Data["upstream-destination.responders"] = known
 	}
-	for block := n.enclosingBlock(); ; block = block.enclosingBlock() {
-		own, ok := settings[block]
-		if !ok {
-			own = map[string]string{}
-			children := c.Config.Nodes
-			if block != nil {
-				children = block.Children
-			}
-			for _, child := range DirectChildren(children) {
-				countVisit("upstream-destination.responders")
-				if Checked(child) && slices.Contains(ocspSettings, child.Name()) {
-					value := ""
-					if len(child.Args()) > 0 {
-						value = child.Args()[0]
+	chain := []*Node{}
+	var inherited map[string]string
+	for b := block; ; b = b.enclosingBlock() {
+		if settings, ok := known[b]; ok {
+			inherited = settings
+			break
+		}
+		chain = append(chain, b)
+		if b == nil {
+			break
+		}
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		b := chain[i]
+		children := c.Config.Nodes
+		if b != nil {
+			children = b.Children
+		}
+		settings := inherited
+		copied := false
+		for _, child := range DirectChildren(children) {
+			countVisit("upstream-destination.responders")
+			if Checked(child) && slices.Contains(ocspSettings, child.Name()) {
+				if !copied {
+					settings = maps.Clone(inherited)
+					if settings == nil {
+						settings = map[string]string{}
 					}
-					own[child.Name()] = value
+					copied = true
 				}
+				value := ""
+				if len(child.Args()) > 0 {
+					value = child.Args()[0]
+				}
+				settings[child.Name()] = value
 			}
-			settings[block] = own
 		}
-		if value, ok := own[directive]; ok {
-			return value, true
-		}
-		if block == nil {
-			return "", false
-		}
+		known[b] = settings
+		inherited = settings
 	}
+	return inherited
 }
 
 // checkDestination checks one target. upstreamName is set for *_pass targets, which name an upstream block when

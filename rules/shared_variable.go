@@ -161,5 +161,5 @@ func inStream(c *Context, n *Node) bool {
 	if len(root) > 0 && root[0] == "stream" {
 		return true
 	}
-	return n.Enclosing("stream") != nil
+	return c.enclosing(n, "stream") != nil
 }

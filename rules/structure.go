@@ -233,3 +233,45 @@ func (c *Config) Levels(fn func(block *Node, children []*Node)) {
 		}
 	})
 }
+
+// enclosingKey is where a check keeps, for each block name, the nearest block of that name enclosing each block
+const enclosingKey = "enclosing-blocks"
+
+// enclosing returns the nearest block named name that encloses a node, as Node.Enclosing does. The answer for each
+// block is worked out once per check, so statements in deeply nested blocks do not each walk up to the top level
+func (c *Context) enclosing(n *Node, name string) *Node {
+	return c.enclosingFrom(n.enclosingBlock(), name)
+}
+
+// enclosingFrom returns the nearest block named name that is a block itself or encloses it, or nil
+func (c *Context) enclosingFrom(block *Node, name string) *Node {
+	all, _ := c.Data[enclosingKey].(map[string]map[*Node]*Node)
+	if all == nil {
+		all = map[string]map[*Node]*Node{}
+		c.Data[enclosingKey] = all
+	}
+	known := all[name]
+	if known == nil {
+		known = map[*Node]*Node{}
+		all[name] = known
+	}
+	var found *Node
+	chain := []*Node{}
+	for b := block; b != nil; b = b.enclosingBlock() {
+		if f, ok := known[b]; ok {
+			found = f
+			break
+		}
+		countVisit("enclosing")
+		if b.Name() == name {
+			found = b
+			known[b] = b
+			break
+		}
+		chain = append(chain, b)
+	}
+	for _, b := range chain {
+		known[b] = found
+	}
+	return found
+}

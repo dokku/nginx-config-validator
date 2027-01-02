@@ -62,7 +62,7 @@ var reservedName = rule{
 					}
 				case !hasNamePrefix(name.value, prefix, fold):
 					continue
-				case !name.reference && allowedDeclaration(n, name, allowed):
+				case !name.reference && allowedDeclaration(c, n, name, allowed):
 					continue
 				case !name.reference:
 					c.Report(n, "%s declares the %s name %q, which starts with the reserved prefix %q in rules.reserved-name.prefixes", n.Name(), name.kind, name.value, prefix)
@@ -108,12 +108,12 @@ func nonEmptyOption(c *Context, option string) []string {
 // allowedDeclaration returns whether a declaration uses an allowed name the way the caller's own config does: an
 // upstream block named with an allowed name, compared like nginx compares upstream names, or a zone directive in such
 // a block with the same allowed name, byte for byte
-func allowedDeclaration(n *Node, name namedArg, allowed []string) bool {
+func allowedDeclaration(c *Context, n *Node, name namedArg, allowed []string) bool {
 	switch n.Name() {
 	case "upstream":
 		return containsName(allowed, name.value, true)
 	case "zone":
-		block := n.Enclosing("upstream")
+		block := c.enclosing(n, "upstream")
 		if block == nil || len(block.Args()) == 0 || !containsName(allowed, name.value, false) {
 			return false
 		}
