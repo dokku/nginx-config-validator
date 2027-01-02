@@ -114,6 +114,10 @@ type Node struct {
 
 	// depth is how many blocks enclose the node
 	depth int
+
+	// args points to the statement's argument values, read once by NewNode, or is nil when it has none. It is a pointer
+	// so a node stays in the same allocation size class as one without it
+	args *[]string
 }
 
 // NewNode returns a node for a statement under a parent, nil at the top level, with its enclosing block and depth
@@ -125,8 +129,26 @@ func NewNode(statement *nginxconfig.Statement, parent *Node, inValueBlock bool, 
 	if n.block != nil {
 		n.depth = n.block.Depth() + 1
 	}
+	if len(statement.Tokens) > 1 {
+		args := statement.Args()
+		n.args = &args
+	}
 	n.linked = true
 	return n
+}
+
+// Args returns the statement's argument values. A node from NewNode returns the same slice on every call, so callers
+// must not change its elements; one that needs to copies it first, as directives.ArgValues does. The slice's capacity
+// is its length, so appending to it makes a new one.
+func (n *Node) Args() []string {
+	if !n.linked {
+		return n.Statement.Args()
+	}
+	if n.args == nil {
+		return []string{}
+	}
+	args := *n.args
+	return args[:len(args):len(args)]
 }
 
 // blockFrom returns the nearest block at or above a node, skipping include directives, or nil

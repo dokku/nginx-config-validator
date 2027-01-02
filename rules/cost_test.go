@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	nginxconfig "github.com/dokku/nginx-config-parser"
 	"github.com/dokku/nginx-config-validator/analysis"
@@ -329,5 +330,35 @@ func TestPolicyVersionsWorkedOutOncePerCheck(t *testing.T) {
 	}
 	if *visits > 1 {
 		t.Errorf("the policy's nginx versions were worked out %d times in one check", *visits)
+	}
+}
+
+// TestNodeArgsAreReadOnce checks that a node shares one slice of its arguments with every caller, and that appending
+// to it makes a new slice rather than writing past its end
+func TestNodeArgsAreReadOnce(t *testing.T) {
+	statement := &nginxconfig.Statement{Tokens: []nginxconfig.Token{{Value: "server_name"}, {Value: "a"}, {Value: "b"}}}
+	n := rules.NewNode(statement, nil, false, false)
+	if allocs := testing.AllocsPerRun(100, func() { n.Args() }); allocs != 0 {
+		t.Errorf("Args made %.0f allocations, want 0", allocs)
+	}
+	args := n.Args()
+	if len(args) != 2 || args[0] != "a" || args[1] != "b" || cap(args) != len(args) {
+		t.Fatalf("Args = %q with capacity %d", args, cap(args))
+	}
+	_ = append(args, "c")
+	if got := n.Args(); len(got) != 2 || got[1] != "b" {
+		t.Errorf("appending to Args changed the node's arguments: %q", got)
+	}
+}
+
+// TestNodeStaysInItsSizeClass checks that a node fits the 96 byte allocation size class, so caching its arguments does
+// not raise the memory every statement of a check takes
+func TestNodeStaysInItsSizeClass(t *testing.T) {
+	if size := unsafe.Sizeof(rules.Node{}); size > 96 {
+		t.Errorf("a node takes %d bytes, more than the 96 byte size class", size)
+	}
+	n := rules.NewNode(&nginxconfig.Statement{Tokens: []nginxconfig.Token{{Value: "a"}}}, nil, false, false)
+	if args := n.Args(); args == nil || len(args) != 0 {
+		t.Errorf("a statement without arguments has Args %#v, want an empty slice", args)
 	}
 }
