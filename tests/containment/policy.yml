@@ -1,0 +1,8 @@
+version: 1
+paths:
+  check: lexical
+  serve: [/srv/app]
+  log: [/var/log/nginx]
+  cache: [/var/cache/nginx]
+allow:
+  variable_paths: true

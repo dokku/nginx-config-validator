@@ -55,3 +55,33 @@ jobs:
         env:
           SIMULATE_NGINX_IMAGE: ${{ matrix.image }}
         run: go test -count=1 -v -run TestTableAgainstNginx ./simulate/
+
+  sandbox:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: sandbox tests
+        env:
+          NGINX_CONFIG_VALIDATOR_SANDBOX_TESTS: "1"
+        run: go test -count=1 -v -run Sandbox ./cmd/nginx-config-validator
+
+  containment:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - nginx:1.18.0
+          - nginx:mainline
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: containment tests
+        env:
+          NGINX_CONFIG_VALIDATOR_CONTAINMENT_IMAGE: ${{ matrix.image }}
+        run: go test -count=1 -v ./tests/containment

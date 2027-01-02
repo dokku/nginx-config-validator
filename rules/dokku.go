@@ -341,11 +341,15 @@ func checkReadArg(c *Context, n *Node, arg Arg, mode string) {
 			c.Report(n, "%s path %s is not allowed: %s", n.Name(), arg.Value, why)
 		} else if !c.readable(path) {
 			c.Report(n, "%s path %s is not readable", n.Name(), arg.Value)
+		} else {
+			c.allowRead(path)
 		}
 		return
 	}
 	if ok, why := c.contained(parts, containment{dirs: c.Policy.Paths.Read, node: n}); !ok {
 		c.Report(n, "%s path %s is not allowed: %s", n.Name(), arg.Value, why)
+	} else if len(analysis.Variables(parts)) == 0 {
+		c.allowRead(withoutVariables(parts))
 	}
 }
 

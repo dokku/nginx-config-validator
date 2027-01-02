@@ -2,7 +2,7 @@
 
 Checks an nginx config, or a fragment of one, against a policy, as a Go SDK and a CLI.
 
-It decides whether a config is allowed by the policy. It does not decide whether nginx accepts the config, and it never runs nginx. Configs are parsed with [nginx-config-parser](https://github.com/dokku/nginx-config-parser).
+It decides whether a config is allowed by the policy. It does not decide whether nginx accepts the config, and the SDK never runs nginx. The CLI can run `nginx -t` in a throwaway container when asked, after the policy allows the config. Configs are parsed with [nginx-config-parser](https://github.com/dokku/nginx-config-parser).
 
 This is early work. It has the path, include and directive rules dokku uses for app configs, rules that keep a config to the directive tables, as ingress-nginx and other controllers do, checks for config mistakes in the style of gixy, and [presets](docs/presets.md): `standard` and `strict`, and two for dokku. It also has rules that warn about deprecated directives, modules a distro does not package and nginx security advisories, for the nginx releases the policy names. The rules that keep configs apart from each other, limit resources and check upstreams and TLS are not written yet.
 
@@ -15,7 +15,7 @@ go install github.com/dokku/nginx-config-validator/cmd/nginx-config-validator@la
 ## CLI
 
 ```shell
-nginx-config-validator check (--policy policy.yml | --preset standard|strict) [--context BLOCK] [--conf-root DIR] [--capture-context FILE]... [--format text|json|sarif|github] FILE
+nginx-config-validator check (--policy policy.yml | --preset standard|strict) [--context BLOCK] [--conf-root DIR] [--capture-context FILE]... [--format text|json|sarif|github] [--sandbox-test [--image IMAGE] [--network bridge|none]] FILE
 nginx-config-validator rules [--format text|json]
 nginx-config-validator explain RULE_ID
 nginx-config-validator parse [--conf-root DIR] FILE
@@ -32,6 +32,7 @@ nginx-config-validator presets show standard|strict
 - `--conf-root` is the directory relative paths resolve against, as nginx's prefix conf directory. It defaults to the file's directory.
 - `--capture-context` names other files whose regexes set captures for this one. They are read but not checked. In a fragment, captures are only usable in paths when the policy sets `allow.fragment_captures`.
 - `--format` is `text`, `json`, `sarif` (SARIF 2.1.0, with file paths under the current directory written relative to it, for code scanning uploads) or `github` (GitHub Actions workflow commands).
+- `--sandbox-test` runs `nginx -t` in a throwaway, hardened docker container once the policy allows the config, with `--image` and `--network` to choose the image and network: see [sandbox-test](docs/sandbox-test.md).
 - `--quiet` hides everything but findings and errors.
 
 `explain` prints a rule's summary, risk, default action, options, a refused and an allowed example, and the rule's action and option keys in the policy. Some rules also read other policy keys, such as `allow.scripting` or `paths.serve`; the rule's docs page names them.
@@ -48,9 +49,9 @@ Exit codes:
 | Code | Meaning |
 |---|---|
 | 0 | Allowed |
-| 1 | Refused by the policy, or an unexpected error |
+| 1 | Refused by the policy or by `nginx -t` under `--sandbox-test`, or an unexpected error |
 | 2 | Invalid flags or arguments |
-| 3 | The check could not finish: an invalid policy, an unreadable file, a parse error or a file, byte or depth limit reached |
+| 3 | The check could not finish: an invalid policy, an unreadable file, a parse error or a file, byte or depth limit reached, or `--sandbox-test` could not run `nginx -t` |
 
 Every code other than 0 means the config is not allowed. To tell a refusal from an unexpected error, use `--format json`, whose output has an `allowed` field and is only printed when the check finished.
 
@@ -196,7 +197,7 @@ Both jobs run the Go checks before opening a pull request. Pull requests opened 
 
 ## What it does not cover
 
-- Whether nginx accepts the config. Run `nginx -t` for that.
+- Whether nginx accepts the config, unless `--sandbox-test` is used.
 - What a config does at runtime.
 - Directives from modules outside the tables, whose arguments are all checked as request uris.
 

@@ -315,3 +315,24 @@ func TestCheckUnsetLimitsUseTheDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestReportListsFilesAndReadPaths(t *testing.T) {
+	root := writeFiles(t, map[string]string{
+		"app.conf":   "server {\n  include inc.conf;\n  ssl_certificate tls/a.crt;\n  ssl_certificate_key /nowhere/a.key;\n  auth_basic_user_file $uri;\n}\n",
+		"inc.conf":   "ssl_trusted_certificate tls/ca.crt;\n",
+		"tls/a.crt":  "crt",
+		"tls/ca.crt": "ca",
+	})
+	p := &policy.Policy{Version: 1, Paths: policy.Paths{Check: "lexical", Read: []string{root + "/tls"}, Include: []string{root}},
+		Rules: map[string]policy.RuleConfig{"read-path": {Options: map[string]any{"mode": "paths"}}}}
+	report, err := Check(context.Background(), Input{FS: os.DirFS("/"), Entry: filepath.Join(root, "app.conf"), Context: "http", ConfRoot: root}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(report.Files, ","), filepath.Join(root, "app.conf")+","+filepath.Join(root, "inc.conf"); got != want {
+		t.Errorf("files %s, want %s", got, want)
+	}
+	if got, want := strings.Join(report.ReadPaths, ","), root+"/tls/ca.crt,"+root+"/tls/a.crt"; got != want {
+		t.Errorf("read paths %s, want %s", got, want)
+	}
+}
