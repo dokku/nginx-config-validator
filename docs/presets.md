@@ -12,7 +12,7 @@ Presets are complete policies built in Go. They are in the `presets` package. `s
 | `paths.read` | `/etc/nginx`, `/etc/ssl`, `/etc/letsencrypt` |
 | `paths.log` | `/var/log/nginx`, `/run`, `/var/run` |
 | `paths.cache` | `/var/cache/nginx`, `/var/lib/nginx` |
-| `paths.include` | `/etc/nginx` |
+| `paths.include` | `/etc/nginx`, `/usr/share/nginx/modules` |
 
 The path and directive rules refuse, with `serve-path`, `read-path` and `cache-path` in `mode: paths` and `log-path` with `captures: allow`. `include-not-allowed` and `autoindex-not-allowed` are off. `fragment-context` and `module-not-allowed` refuse, with `deny.modules: [perl]`. `unknown-directive` and the gixy-style rules warn. `location-path-charset`, `control-character-in-value` and `value-blocklist` are off. `max_risk` is `high`. `allow.variable_paths` is set, so `try_files $uri $uri/ =404` is judged by `unsafe-path-variable` rather than refused. The stock `nginx.conf` files of Debian and Ubuntu, the nginx image and RHEL are allowed; `serve-path` sets `runtime-files: log`, so `pid` and `lock_file` are judged against `paths.log`, hence `/run` and `/var/run`. A `load_module` in an included modules directory is refused by `startup-code-directive`.
 

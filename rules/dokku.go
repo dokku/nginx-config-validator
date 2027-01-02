@@ -109,11 +109,28 @@ var includePath = includeRule{
 	}},
 	mayFollow: func(c *Context, n *Node, file string) bool {
 		ok, err := c.Paths.Within(file, c.Policy.Paths.Include, false)
+		pattern := c.IncludePattern()
 		switch {
+		case err != nil && pattern != "":
+			c.Report(n, "a file matched by include pattern %s cannot be checked", pattern)
 		case err != nil:
 			c.Report(n, "include path %s cannot be checked: %v", file, err)
+		case !ok && pattern != "":
+			c.Report(n, "a file matched by include pattern %s is not in an allowed directory", pattern)
 		case !ok:
 			c.Report(n, "include path %s is not in an allowed directory", file)
+		default:
+			return true
+		}
+		return !c.refuses()
+	},
+	mayList: func(c *Context, n *Node, dir string) bool {
+		ok, err := c.Paths.Within(dir, c.Policy.Paths.Include, false)
+		switch {
+		case err != nil:
+			c.Report(n, "include pattern %s lists a directory that cannot be checked", c.IncludePattern())
+		case !ok:
+			c.Report(n, "include pattern %s lists a directory outside the allowed include directories", c.IncludePattern())
 		default:
 			return true
 		}

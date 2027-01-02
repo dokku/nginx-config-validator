@@ -59,3 +59,25 @@ func TestRootFSSaysWhereANonRegularFileIs(t *testing.T) {
 		t.Errorf("a file found outside the root should say so without its path, got %v", err)
 	}
 }
+
+func TestRootFSTellsWhereAListingFoundSomethingElse(t *testing.T) {
+	root := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(root, "pipe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "file"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"pipe", "file"} {
+		if err := os.Symlink(filepath.Join(root, target), filepath.Join(root, target+"-link")); err != nil {
+			t.Fatal(err)
+		}
+		_, real, err := RootFS(root).(rootFS).readDirReal(target + "-link")
+		if err == nil || real != "/"+target {
+			t.Errorf("%s: listing something that is not a directory should fail and tell where it is, got %q %v", target, real, err)
+		}
+	}
+	if _, real, err := RootFS(root).(rootFS).readDirReal("missing"); err == nil || real != "" {
+		t.Errorf("listing nothing should fail without a path, got %q %v", real, err)
+	}
+}

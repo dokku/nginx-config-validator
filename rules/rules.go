@@ -69,6 +69,13 @@ type IncludeFilter interface {
 	MayFollow(c *Context, n *Node, file string) bool
 }
 
+// IncludeDirFilter is implemented by include filters that also decide whether an include glob pattern may list a
+// directory while it is expanded. dir is the directory's absolute path. Refusing one refuses the include, whatever it
+// would match.
+type IncludeDirFilter interface {
+	MayList(c *Context, n *Node, dir string) bool
+}
+
 // Finding is one rule violation
 type Finding struct {
 	RuleID  string        `json:"rule_id"`
@@ -252,11 +259,27 @@ type Context struct {
 	err       error
 	ctx       context.Context
 	readPaths []string
+	// includePattern is the include glob pattern an include filter decides about, and once holds the findings reported
+	// for one, so each is reported once per include directive
+	includePattern string
+	once           map[string]bool
 }
 
 // NewContext returns a context for one check
 func NewContext(config *Config, p *policy.Policy, checker paths.Checker) *Context {
 	return &Context{Config: config, Policy: p, Paths: checker, Data: map[string]any{}}
+}
+
+// SetIncludePattern sets the include glob pattern include filters decide about, or clears it when empty. While it is
+// set, a rule reports one finding per include directive and pattern, however many files or directories it looks at.
+func (c *Context) SetIncludePattern(pattern string) {
+	c.includePattern = pattern
+}
+
+// IncludePattern returns the include glob pattern include filters decide about, or empty when the file was named
+// directly
+func (c *Context) IncludePattern() string {
+	return c.includePattern
 }
 
 // Use sets the rule and action findings are reported for
@@ -276,6 +299,16 @@ func (c *Context) Report(n *Node, format string, args ...any) {
 
 // ReportAt records a finding for the current rule at a file and line
 func (c *Context) ReportAt(file string, line int, format string, args ...any) {
+	if c.includePattern != "" {
+		key := fmt.Sprintf("%s\x00%s\x00%d\x00%s", c.rule.Meta().ID, file, line, c.includePattern)
+		if c.once == nil {
+			c.once = map[string]bool{}
+		}
+		if c.once[key] {
+			return
+		}
+		c.once[key] = true
+	}
 	refuses := c.action == policy.ActionRefuse
 	full := c.limited && len(c.findings) >= c.maxFindings
 	if full && (!refuses || len(c.replaceable) == 0) {

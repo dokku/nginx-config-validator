@@ -77,7 +77,7 @@ func Standard() *policy.Policy {
 			Read:    []string{"/etc/nginx", "/etc/ssl", "/etc/letsencrypt"},
 			Log:     []string{"/var/log/nginx", "/run", "/var/run"},
 			Cache:   []string{"/var/cache/nginx", "/var/lib/nginx"},
-			Include: []string{"/etc/nginx"},
+			Include: []string{"/etc/nginx", "/usr/share/nginx/modules"},
 		},
 		Allow: policy.Allow{VariablePaths: true},
 		Deny:  policy.Deny{Modules: []string{"perl"}},

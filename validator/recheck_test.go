@@ -2,6 +2,7 @@ package validator
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -115,6 +116,7 @@ func (r raceFS) Lstat(name string) (fs.FileInfo, error) {
 	}
 	return fs.Lstat(r.FS, name)
 }
+func (r raceFS) ReportsRealPaths() bool { return true }
 func (r raceFS) OpenRegular(name string) (fs.File, error) {
 	if name == r.name {
 		*r.swapped = !r.swapBack
@@ -253,3 +255,30 @@ func TestRootFSUnderASymlinkedDirectory(t *testing.T) {
 		t.Fatalf("an include opened outside the root should fail without naming host paths, got %v", err)
 	}
 }
+
+func TestFailedIncludeOpenKeepsItsReason(t *testing.T) {
+	e := newDokkuEnv(t)
+	e.write(t, "{confd}/racy.conf", "add_header X 1;\n")
+	entry := e.write(t, "{base}/check/nginx.conf", "server { include {confd}/racy.conf; }")
+	name := strings.TrimPrefix(e.expand("{confd}/racy.conf"), "/")
+
+	swapped := false
+	hidden := raceFS{FS: os.DirFS("/"), name: name, openErr: fs.ErrNotExist, swapBack: true, swapped: &swapped}
+	_, err := Check(context.Background(), Input{FS: hidden, Entry: entry, Context: "http", ConfRoot: e.confRoot}, e.app(true, false))
+	if err == nil || !errors.Is(err, fs.ErrNotExist) || strings.Contains(err.Error(), "not exist") {
+		t.Fatalf("a failed include open should keep its reason for errors.Is but not say it, got %v", err)
+	}
+
+	told := noRealPathsFS{hidden}
+	_, err = Check(context.Background(), Input{FS: told, Entry: entry, Context: "http", ConfRoot: e.confRoot}, e.app(true, false))
+	if err == nil || !strings.Contains(err.Error(), "not exist") {
+		t.Fatalf("a filesystem that cannot tell where files are found should keep the reason, got %v", err)
+	}
+}
+
+// noRealPathsFS is a raceFS that cannot tell where files are found, as RootFS on macOS, the BSDs or Windows
+type noRealPathsFS struct {
+	raceFS
+}
+
+func (noRealPathsFS) ReportsRealPaths() bool { return false }

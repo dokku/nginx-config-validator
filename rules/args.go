@@ -324,9 +324,18 @@ func (r rule) Finish(c *Context) {}
 type includeRule struct {
 	rule
 	mayFollow func(c *Context, n *Node, file string) bool
+	mayList   func(c *Context, n *Node, dir string) bool
 }
 
 // MayFollow returns whether the files of an include directive may be read
 func (r includeRule) MayFollow(c *Context, n *Node, file string) bool {
 	return r.mayFollow(c, n, file)
+}
+
+// MayList returns whether an include glob pattern may list a directory, or true when the rule does not decide it
+func (r includeRule) MayList(c *Context, n *Node, dir string) bool {
+	if r.mayList == nil {
+		return true
+	}
+	return r.mayList(c, n, dir)
 }
