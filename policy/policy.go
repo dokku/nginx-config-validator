@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/dokku/nginx-config-validator/data"
@@ -148,6 +149,59 @@ type Limits struct {
 	Timeouts          map[string]TimeRange `yaml:"timeouts,omitempty" json:"timeouts,omitempty"`
 }
 
+// ZoneDirectives are the keys limits.zones accepts: the directives that declare shared memory zones with a size
+var ZoneDirectives = []string{
+	"proxy_cache_path",
+	"fastcgi_cache_path",
+	"scgi_cache_path",
+	"uwsgi_cache_path",
+	"limit_req_zone",
+	"limit_conn_zone",
+	"ssl_session_cache",
+	"ssl_ocsp_cache",
+	"zone",
+	"sticky",
+	"lua_shared_dict",
+	"js_shared_dict_zone",
+}
+
+// SizeHandlers are the C functions that read a directive as one size ("size"), or as a number of buffers and the size
+// of each ("bufs"). limits.sizes accepts every directive in the directive tables that one of them reads, and max_size,
+// the max_size= parameter of every *_cache_path directive
+var SizeHandlers = map[string]string{
+	"ngx_conf_set_size_slot": "size",
+	"ngx_conf_set_off_slot":  "size",
+	"ngx_conf_set_bufs_slot": "bufs",
+}
+
+// TimeHandlers are the C functions that read a directive's first argument as a time kept in milliseconds ("msec") or
+// seconds ("sec"). limits.timeouts accepts every directive in the directive tables that one of them reads
+var TimeHandlers = map[string]string{
+	"ngx_conf_set_msec_slot":  "msec",
+	"ngx_conf_set_sec_slot":   "sec",
+	"ngx_http_core_keepalive": "msec",
+}
+
+// IsSizeKey returns whether limits.sizes accepts a key
+func IsSizeKey(name string) bool {
+	return name == "max_size" || readBy(name, SizeHandlers)
+}
+
+// IsTimeoutKey returns whether limits.timeouts accepts a key
+func IsTimeoutKey(name string) bool {
+	return readBy(name, TimeHandlers)
+}
+
+// readBy returns whether any definition of a directive in the directive tables is read by one of the handlers
+func readBy(name string, handlers map[string]string) bool {
+	for _, d := range directives.Lookup(name) {
+		if _, ok := handlers[d.Handler]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // TimeRange is an inclusive range of nginx times; an empty bound is open
 type TimeRange struct {
 	Min string `yaml:"min,omitempty" json:"min,omitempty"`
@@ -274,11 +328,17 @@ func (p *Policy) Validate() error {
 
 	if p.Limits != nil {
 		for name, size := range p.Limits.Zones {
+			if !slices.Contains(ZoneDirectives, name) {
+				add("limits.zones.%s is not a directive zone-size knows; expected one of %s", name, strings.Join(ZoneDirectives, ", "))
+			}
 			if _, err := units.ParseSize(size); err != nil {
 				add("limits.zones.%s: %v", name, err)
 			}
 		}
 		for name, size := range p.Limits.Sizes {
+			if !IsSizeKey(name) {
+				add("limits.sizes.%s is not max_size or a directive the directive tables read as a size or as buffers", name)
+			}
 			if _, err := units.ParseSize(size); err != nil {
 				add("limits.sizes.%s: %v", name, err)
 			}
@@ -291,12 +351,19 @@ func (p *Policy) Validate() error {
 			}
 		}
 		for name, r := range p.Limits.Timeouts {
-			for _, bound := range []string{r.Min, r.Max} {
-				if bound != "" {
-					if _, err := units.ParseTime(bound); err != nil {
-						add("limits.timeouts.%s: %v", name, err)
-					}
-				}
+			if !IsTimeoutKey(name) {
+				add("limits.timeouts.%s is not a directive the directive tables read as a time", name)
+			}
+			minimum, errMin := units.ParseMillis(r.Min)
+			maximum, errMax := units.ParseMillis(r.Max)
+			if r.Min != "" && errMin != nil {
+				add("limits.timeouts.%s.min: %v", name, errMin)
+			}
+			if r.Max != "" && errMax != nil {
+				add("limits.timeouts.%s.max: %v", name, errMax)
+			}
+			if r.Min != "" && r.Max != "" && errMin == nil && errMax == nil && minimum > maximum {
+				add("limits.timeouts.%s.min %s may not be above its max %s", name, r.Min, r.Max)
 			}
 		}
 	}

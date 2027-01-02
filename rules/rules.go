@@ -493,8 +493,13 @@ func DropSuperseded(findings []Finding, catalog []Rule) []Finding {
 }
 
 // EffectiveAction returns a rule's action under a policy: the policy's setting or the rule's default, forced to
-// refuse when the rule's risk is above the policy's max_risk, unless it is off
+// refuse when the rule's risk is above the policy's max_risk, unless it is off. unknown-directive is forced to refuse,
+// even when off, whenever limits.zones_total is set, since a directive outside the tables can declare shared memory
+// that zone-size cannot count.
 func EffectiveAction(meta Meta, p *policy.Policy) policy.Action {
+	if meta.ID == unknownDirective.meta.ID && p.Limits != nil && p.Limits.ZonesTotal != "" {
+		return policy.ActionRefuse
+	}
 	action := meta.DefaultAction
 	if config, ok := p.Rules[meta.ID]; ok && config.Action != "" {
 		action = config.Action

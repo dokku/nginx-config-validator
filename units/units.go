@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -39,50 +38,148 @@ func ParseSize(value string) (int64, error) {
 	return n * multiplier, nil
 }
 
-// timeUnits are nginx's time suffixes, longest first so ms is read before m
-var timeUnits = []struct {
-	suffix   string
-	duration time.Duration
-}{
-	{"ms", time.Millisecond},
-	{"y", 365 * 24 * time.Hour},
-	{"M", 30 * 24 * time.Hour},
-	{"w", 7 * 24 * time.Hour},
-	{"d", 24 * time.Hour},
-	{"h", time.Hour},
-	{"m", time.Minute},
-	{"s", time.Second},
+// ParseTime returns an nginx time such as 30, 500ms, 1h, 1h30m or "1h 30m" as a duration. A number without a suffix is
+// seconds. It reads every unit nginx knows, y and M included, in the order nginx requires, and fails for a time too
+// large for a time.Duration.
+func ParseTime(value string) (time.Duration, error) {
+	ms, err := ParseMillis(value)
+	if err != nil {
+		return 0, err
+	}
+	if ms > int64(math.MaxInt64/time.Millisecond) {
+		return 0, fmt.Errorf("time %q is too large", value)
+	}
+	return time.Duration(ms) * time.Millisecond, nil
 }
 
-// ParseTime returns an nginx time such as 30, 500ms, 1h or "1h 30m". A number without a suffix is seconds.
-func ParseTime(value string) (time.Duration, error) {
-	fields := strings.Fields(value)
-	if len(fields) == 0 {
-		return 0, fmt.Errorf("empty time")
-	}
+// ParseMillis returns an nginx time in milliseconds, reading every unit from y to ms, so it accepts any time that
+// ParseMsec or ParseSec accepts. It is for limits that apply to both kinds of directive
+func ParseMillis(value string) (int64, error) {
+	return parseTime(value, false, true)
+}
 
-	var total time.Duration
-	for _, field := range fields {
-		unit := time.Second
-		number := field
-		for _, candidate := range timeUnits {
-			if strings.HasSuffix(field, candidate.suffix) {
-				unit = candidate.duration
-				number = strings.TrimSuffix(field, candidate.suffix)
-				break
+// ParseMsec returns a time in milliseconds the way nginx's ngx_parse_time reads it for a directive kept in
+// milliseconds, such as ngx_conf_set_msec_slot: y and M are refused
+func ParseMsec(value string) (int64, error) {
+	return parseTime(value, false, false)
+}
+
+// ParseSec returns a time in seconds the way nginx's ngx_parse_time reads it for a directive kept in seconds, such
+// as ngx_conf_set_sec_slot: ms is refused
+func ParseSec(value string) (int64, error) {
+	return parseTime(value, true, true)
+}
+
+// time steps of ngx_parse_time, in the order units must appear
+const (
+	stepStart = iota
+	stepYear
+	stepMonth
+	stepWeek
+	stepDay
+	stepHour
+	stepMin
+	stepSec
+	stepMsec
+	stepLast
+)
+
+// parseTime is nginx's ngx_parse_time (src/core/ngx_parse.c) on a 64-bit build: each unit may appear once, larger
+// units first, and a space ends a unitless number. isSec returns seconds and refuses ms; otherwise it returns
+// milliseconds, and refuses y and M unless long is set
+func parseTime(value string, isSec bool, long bool) (int64, error) {
+	invalid := fmt.Errorf("invalid time %q", value)
+	tooLarge := fmt.Errorf("time %q is too large", value)
+	const maxInt = int64(math.MaxInt64)
+	cutoff, cutlim := maxInt/10, maxInt%10
+	var total, number int64
+	valid := false
+	step := stepMonth
+	if isSec || long {
+		step = stepStart
+	}
+	for i := 0; i < len(value); {
+		ch := value[i]
+		i++
+		if ch >= '0' && ch <= '9' {
+			if number >= cutoff && (number > cutoff || int64(ch-'0') > cutlim) {
+				return 0, tooLarge
 			}
+			number = number*10 + int64(ch-'0')
+			valid = true
+			continue
 		}
-
-		n, err := parseDigits(number)
-		if err != nil {
-			return 0, fmt.Errorf("invalid time %q", value)
+		var next int
+		var scale int64
+		switch ch {
+		case 'y':
+			next, scale = stepYear, 60*60*24*365
+			if step > stepStart {
+				return 0, invalid
+			}
+		case 'M':
+			next, scale = stepMonth, 60*60*24*30
+		case 'w':
+			next, scale = stepWeek, 60*60*24*7
+		case 'd':
+			next, scale = stepDay, 60*60*24
+		case 'h':
+			next, scale = stepHour, 60*60
+		case 'm':
+			if i < len(value) && value[i] == 's' {
+				if isSec {
+					return 0, invalid
+				}
+				i++
+				next, scale = stepMsec, 1
+			} else {
+				next, scale = stepMin, 60
+			}
+		case 's':
+			next, scale = stepSec, 1
+		case ' ':
+			if step >= stepSec {
+				return 0, invalid
+			}
+			next, scale = stepLast, 1
+		default:
+			return 0, invalid
 		}
-		if n > int64(math.MaxInt64/unit) || total > math.MaxInt64-time.Duration(n)*unit {
-			return 0, fmt.Errorf("time %q is too large", value)
+		if ch != 'y' && ch != ' ' && step >= next {
+			return 0, invalid
 		}
-		total += time.Duration(n) * unit
+		step = next
+		limit := maxInt / scale
+		if step != stepMsec && !isSec {
+			scale *= 1000
+			limit = maxInt / scale
+		}
+		if number > limit {
+			return 0, tooLarge
+		}
+		number *= scale
+		if total > maxInt-number {
+			return 0, tooLarge
+		}
+		total += number
+		number = 0
+		for i < len(value) && value[i] == ' ' {
+			i++
+		}
 	}
-	return total, nil
+	if !valid {
+		return 0, invalid
+	}
+	if !isSec {
+		if number > maxInt/1000 {
+			return 0, tooLarge
+		}
+		number *= 1000
+	}
+	if total > maxInt-number {
+		return 0, tooLarge
+	}
+	return total + number, nil
 }
 
 // parseDigits parses a non-empty run of ASCII digits

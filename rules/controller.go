@@ -168,6 +168,10 @@ var unknownDirective = rule{
 		if len(Definitions(c, n.Name())) > 0 {
 			return
 		}
+		if limits := c.Policy.Limits; limits != nil && limits.ZonesTotal != "" {
+			c.Report(n, "the %s directive is not in the directive tables for %s, so zone-size cannot count any shared memory it declares against limits.zones_total; add its module to nginx.modules or widen nginx.min and nginx.max to allow it", n.Name(), versionRange(c))
+			return
+		}
 		c.Report(n, "the %s directive is not in the directive tables for %s; add its module to nginx.modules, widen nginx.min and nginx.max, or set rules.unknown-directive.action to off to allow it", n.Name(), versionRange(c))
 	},
 }

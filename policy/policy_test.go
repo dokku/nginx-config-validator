@@ -81,6 +81,25 @@ func TestLoadThePlanExample(t *testing.T) {
 	}
 }
 
+func TestLimitsKeysFollowTheDirectiveTables(t *testing.T) {
+	input := `version: 1
+limits:
+  sizes: {uwsgi_buffers: 1m, grpc_buffer_size: 16k, fastcgi_busy_buffers_size: 32k, client_body_buffer_size: 1m, max_size: 1g}
+  timeouts:
+    proxy_timeout: {max: 10m}
+    uwsgi_read_timeout: {min: 1s, max: 1h30m}
+    ssl_session_timeout: {max: 1y}
+    keepalive_timeout: {min: 30m30s, max: 90s30ms}
+`
+	_, err := Load(strings.NewReader(input))
+	if err == nil || !strings.Contains(err.Error(), "keepalive_timeout.min 30m30s may not be above its max 90s30ms") {
+		t.Fatalf("expected only the keepalive_timeout range to be refused, got %v", err)
+	}
+	if strings.Count(err.Error(), "\n  ") != 1 {
+		t.Errorf("expected one error, got %v", err)
+	}
+}
+
 func TestLoadJSON(t *testing.T) {
 	p, err := Load(strings.NewReader(`{"version": 1, "paths": {"serve": ["/srv"]}, "rules": {"serve-path": {"mode": "paths"}}}`))
 	if err != nil {
@@ -101,6 +120,10 @@ func TestLoadRefusesInvalidPolicies(t *testing.T) {
 		"bad max_risk":           "version: 1\nmax_risk: severe\n",
 		"bad size":               "version: 1\nlimits:\n  zones_total: 12q\n",
 		"bad time":               "version: 1\nlimits:\n  timeouts: {proxy_read_timeout: {max: soon}}\n",
+		"unknown zone key":       "version: 1\nlimits:\n  zones: {proxy_cache: 10m}\n",
+		"unknown size key":       "version: 1\nlimits:\n  sizes: {limit_rate: 1m}\n",
+		"unknown timeout key":    "version: 1\nlimits:\n  timeouts: {proxy_pass: {max: 1m}}\n",
+		"timeout min above max":  "version: 1\nlimits:\n  timeouts: {send_timeout: {min: 1m, max: 30s}}\n",
 		"distro with versions":   "version: 1\nnginx:\n  distro: ubuntu-22.04\n  min: 1.18.0\n",
 		"distro with modules":    "version: 1\nnginx:\n  distro: debian-12\n  modules: [lua]\n",
 		"unknown distro":         "version: 1\nnginx:\n  distro: ubuntu-20.04\n",
