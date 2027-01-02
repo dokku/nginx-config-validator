@@ -7,7 +7,7 @@ The path rules do not keep a list of safe-looking values. They work out what eac
 | Class | Variables | What they hold |
 |---|---|---|
 | Segment-valued | `$host`, safe regex captures | Never a `/`, `.` or `..`, but may be empty |
-| Root-valued | `$document_root`, `$realpath_root` | The effective `root` or `alias`, which `serve-path` already contains |
+| Root-valued | `$document_root`, `$realpath_root` | The effective `root` or `alias`, which `serve-path` already contains, or nginx's default root `html`, which `serve-path` refuses |
 | Uri | `$uri`, `$document_uri`, `$fastcgi_script_name`, `$fastcgi_path_info` | The request uri: never holds a `..` segment, and starts with `/` inside a prefix or exact location whose name does |
 
 Every other variable is refused in paths, including `$request_filename`, `$request_uri`, `$args`, `$is_args`, `$http_*`, `$arg_*`, `$server_name` and `$ssl_server_name`.

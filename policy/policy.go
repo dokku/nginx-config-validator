@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"path"
 	"slices"
 	"strings"
 
@@ -182,6 +183,12 @@ var TimeHandlers = map[string]string{
 	"ngx_http_core_keepalive": "msec",
 }
 
+// RootDir returns whether an absolute directory is the root directory once cleaned, such as / or //, which as a
+// paths entry would allow files anywhere
+func RootDir(dir string) bool {
+	return path.Clean(dir) == "/"
+}
+
 // IsSizeKey returns whether limits.sizes accepts a key
 func IsSizeKey(name string) bool {
 	return name == "max_size" || readBy(name, SizeHandlers)
@@ -320,8 +327,11 @@ func (p *Policy) Validate() error {
 		dirs []string
 	}{{"serve", p.Paths.Serve}, {"read", p.Paths.Read}, {"log", p.Paths.Log}, {"cache", p.Paths.Cache}, {"include", p.Paths.Include}} {
 		for _, dir := range group.dirs {
-			if !strings.HasPrefix(dir, "/") {
+			switch {
+			case !strings.HasPrefix(dir, "/"):
 				add("paths.%s entries must be absolute, got %q", group.name, dir)
+			case RootDir(dir):
+				add("paths.%s entries may not be the root directory, which would allow files anywhere, got %q", group.name, dir)
 			}
 		}
 	}

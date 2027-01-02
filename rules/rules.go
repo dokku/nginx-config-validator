@@ -30,7 +30,8 @@ type Option struct {
 	// Kind is "enum", "string" or "list"
 	Kind string `json:"kind"`
 
-	// Absolute is set for a list whose entries must be absolute paths, like the paths.* entries
+	// Absolute is set for a list whose entries must be absolute paths other than the root directory, like the paths.*
+	// entries
 	Absolute bool `json:"absolute,omitempty"`
 
 	// Summary describes the option
@@ -600,6 +601,8 @@ func checkOptionValue(option Option, value any) error {
 			for _, entry := range list {
 				if s, ok := entry.(string); !ok || !strings.HasPrefix(s, "/") {
 					return fmt.Errorf("entries must be absolute paths, got %v", entry)
+				} else if policy.RootDir(s) {
+					return fmt.Errorf("entries may not be the root directory, which would allow files anywhere, got %q", s)
 				}
 			}
 		}

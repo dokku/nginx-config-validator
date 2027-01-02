@@ -108,6 +108,33 @@ func TestWithin(t *testing.T) {
 	}
 }
 
+func TestWithinSkipsTheRootDirectory(t *testing.T) {
+	root := newTree(t)
+	link := filepath.Join(root, "rootlink")
+	if err := os.Symlink("/", link); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []Mode{Resolve, Lexical} {
+		checker := Checker{FS: os.DirFS("/"), Mode: mode}
+		if got, err := checker.Within("/etc/passwd", []string{"/"}, false); err != nil || !got {
+			t.Errorf("mode %v: a directory written as / should hold every path, got %v, %v", mode, got, err)
+		}
+		for _, dirs := range [][]string{{link}, {root + "/rootlink/"}} {
+			if mode == Lexical {
+				continue
+			}
+			got, err := checker.Within("/etc/passwd", dirs, false)
+			if err != nil || got {
+				t.Errorf("mode %v: Within(/etc/passwd, %q) = %v, %v, want false since the directory only resolves to the root directory", mode, dirs, got, err)
+			}
+		}
+		got, err := checker.Within(filepath.Join(root, "srv/app/x"), []string{link, filepath.Join(root, "srv/app")}, false)
+		if err != nil || !got {
+			t.Errorf("mode %v: a later directory should still be checked, got %v, %v", mode, got, err)
+		}
+	}
+}
+
 func TestLexicalIgnoresSymlinks(t *testing.T) {
 	root := newTree(t)
 	checker := Checker{FS: os.DirFS("/"), Mode: Lexical}

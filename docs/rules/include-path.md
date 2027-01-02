@@ -6,7 +6,7 @@ An include glob may list only directories inside `paths.include`, after symlinks
 
 A wildcard in the middle of a path, as in `include /etc/nginx/*/site.conf;`, lists every entry the wildcard matches, files and symlinks included, to look for `site.conf` in it. When any of them resolves outside `paths.include`, such as a symlink to a file elsewhere, the whole include is refused, even if no file would be read through it. To avoid that, name the directories without a wildcard, or keep every entry next to them inside `paths.include`.
 
-Findings name the pattern as written. A relative pattern is read from the conf root, which the finding names too.
+Findings name the pattern as written. A relative pattern is read from the conf root, which the finding names too, as does the error for a directory listed outside the root of the filesystem.
 
 Include patterns that nginx could read differently, with `[`, `?`, `\`, an empty, `.` or `..` segment or a trailing `/`, make the check fail, as do includes nested more than 10 deep and cycles.
 

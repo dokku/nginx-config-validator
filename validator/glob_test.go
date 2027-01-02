@@ -313,6 +313,53 @@ func TestIncludeGlobMessagesForRelativePatterns(t *testing.T) {
 	}
 }
 
+func TestIncludeGlobMessagesForRelativePatternMatches(t *testing.T) {
+	e := newDokkuEnv(t)
+	e.write(t, "{outside}/secret-name.conf", "add_header X 1;\n")
+	if err := os.MkdirAll(e.expand("{conf}/d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.symlink(t, "{outside}/secret-name.conf", "{conf}/d/secret-name.conf")
+	report, err := e.check(t, e.app(true, false), "http", "server { include d/*.conf; }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := e.expand("a file matched by include pattern d/*.conf, read from the conf root {conf}, is outside paths.include")
+	if messages := includeFindings(report); report.Allowed || len(messages) != 1 || messages[0] != want {
+		t.Fatalf("got %q, want the one refusal %q", messages, want)
+	}
+}
+
+func TestIncludeGlobOutsideTheRootNamesTheConfRoot(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only validator.RootFS on Linux tells where a directory was listed")
+	}
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "root")
+	for _, dir := range []string{filepath.Join(root, "etc", "nginx"), filepath.Join(base, "etc", "nginx", "d")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(base, "etc", "nginx", "d", "bad.conf"), []byte("autoindex on;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../../etc/nginx/d", filepath.Join(root, "etc", "nginx", "conf.d")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "etc", "nginx", "nginx.conf"), []byte("http { include conf.d/*.conf; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := &policy.Policy{Version: 1, Paths: policy.Paths{Include: []string{"/etc/nginx"}}}
+	report, err := Check(context.Background(), Input{FS: RootFS(root), Entry: "/etc/nginx/nginx.conf", Context: "main", ConfRoot: "/etc/nginx"}, p)
+	if err == nil || !strings.Contains(err.Error(), "include pattern conf.d/*.conf, read from the conf root /etc/nginx, lists a directory outside the root of the filesystem") || strings.Contains(err.Error(), base) {
+		t.Fatalf("a relative include glob listing a directory outside the root should name the conf root, got %v %s", err, describe(report))
+	}
+}
+
 func TestIncludeGlobWithAMiddleWildcardChecksEverySibling(t *testing.T) {
 	e := newDokkuEnv(t)
 	e.write(t, "{confd}/a/site.conf", "add_header X 1;\n")

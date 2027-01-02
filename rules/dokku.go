@@ -139,16 +139,19 @@ var includePath = includeRule{
 }
 
 // includePatternText returns the include glob pattern being expanded for findings, saying for a relative pattern that
-// it is read from the conf root, or "" when no glob is being expanded
+// it is read from the conf root, or "" when no glob is being expanded. A relative pattern is only expanded with a conf
+// root, since the parser refuses it without one.
 func includePatternText(c *Context) string {
-	pattern := c.IncludePattern()
+	return IncludePatternText(c.IncludePattern(), c.Config.ConfRoot)
+}
+
+// IncludePatternText returns an include glob pattern for messages, saying for a relative pattern that it is read from
+// the conf root
+func IncludePatternText(pattern string, confRoot string) string {
 	if pattern == "" || strings.HasPrefix(pattern, "/") {
 		return pattern
 	}
-	if c.Config.ConfRoot == "" {
-		return pattern + ", which is relative,"
-	}
-	return pattern + ", read from the conf root " + c.Config.ConfRoot + ","
+	return pattern + ", read from the conf root " + confRoot + ","
 }
 
 var includeNotAllowed = includeRule{
@@ -202,12 +205,15 @@ var servePath = rule{
 			{Name: "runtime-files", Kind: "enum", Values: []string{"serve", "log"}, Default: "serve",
 				Summary: "log contains the pid and lock_file files nginx writes at startup strictly inside paths.log in paths mode, instead of in paths.serve"},
 			{Name: "runtime-dirs", Kind: "list", Absolute: true,
-				Summary: "absolute directories the pid and lock_file files nginx writes at startup must be strictly inside in paths mode; when set, used instead of runtime-files"}},
+				Summary: "absolute directories the pid and lock_file files nginx writes at startup must be strictly inside in paths mode; when set, used instead of runtime-files"},
+			{Name: "outer-root", Kind: "enum", Values: []string{"unknown", "none"}, Default: "unknown",
+				Summary: "none says the blocks around a checked fragment set no root, so fragments are judged for nginx's default root html as whole configs are"}},
 	},
 	statement: func(c *Context, n *Node) {
 		if !Checked(n) {
 			return
 		}
+		checkDefaultRoot(c, n)
 		for _, category := range otherPathCategories {
 			if directives.Categorized(n.Name(), category) {
 				return
@@ -252,6 +258,287 @@ var servePath = rule{
 			}
 		}
 	},
+}
+
+// nonFileHandlers are directives that give a location a content handler that serves no file from the root, or, for
+// return, end every request before one would, unless a directive before it stops the rewrite directives. A location
+// with none of them, or with try_files, which looks for files under the root before any handler runs, serves files
+// from its root
+var nonFileHandlers = map[string]bool{
+	"proxy_pass": true, "fastcgi_pass": true, "uwsgi_pass": true, "scgi_pass": true, "grpc_pass": true,
+	"memcached_pass": true, "tunnel_pass": true, "memc_pass": true, "redis2_pass": true, "redis_pass": true,
+	"content_by_lua": true, "content_by_lua_block": true, "content_by_lua_file": true,
+	"js_content": true, "perl": true, "empty_gif": true, "stub_status": true,
+	"echo": true, "echo_duplicate": true, "echo_location": true, "echo_location_async": true,
+	"echo_subrequest": true, "echo_subrequest_async": true, "echo_exec": true,
+}
+
+// checkDefaultRoot refuses a server or location that serves files from nginx's compiled-in default root, html under
+// the prefix, as an explicit root html would be: a location with no root or alias set for it, at its level or above,
+// that serves files, and a server with no root that has neither a location / nor a return for the requests no
+// location takes. It applies to a whole config, and to a fragment when the outer-root option says the blocks around it
+// set no root, since a fragment otherwise inherits the root of the config around it
+func checkDefaultRoot(c *Context, n *Node) {
+	if !n.IsBlock || !defaultRootScope(c) {
+		return
+	}
+	block, ok := BlockContext(c, n)
+	if !ok {
+		return
+	}
+	switch {
+	case n.Name() == "server" && block == "http":
+		if rootSetAt(c, n) || !serverServesFromRoot(n) {
+			return
+		}
+		c.Report(n, "the server sets no root and has no location / or return for the requests no location takes, so nginx serves their files from its default root html, %s", defaultRootAdvice(c))
+	case n.Name() == "location" && (block == "server" || block == "location"):
+		if rootSetAt(c, n) || !locationServesFromRoot(n) {
+			return
+		}
+		c.Report(n, "location %s has no root or alias set for it, so nginx serves its files from its default root html, %s", strings.Join(n.Args(), " "), defaultRootAdvice(c))
+	}
+}
+
+// defaultRootAdvice says why nginx's default root is refused and what to do instead
+func defaultRootAdvice(c *Context) string {
+	if c.Option("mode") == "deny" {
+		return "which is not allowed"
+	}
+	return "a relative path, which is not allowed; set a root or alias inside paths.serve"
+}
+
+// defaultRootScope returns whether a block without a root uses nginx's default root unless a root is set in what the
+// check sees: in a whole config, or in a fragment when the outer-root option says the blocks around it set no root. A
+// fragment otherwise inherits the root of the config around it, even one checked as the inside of an http block, whose
+// own http block can set a root
+func defaultRootScope(c *Context) bool {
+	return wholeConfig(c) || c.Option("outer-root") == "none"
+}
+
+// usesDefaultRoot returns whether a statement is used where nginx's default root is in effect: it sits in a server or
+// location with no root or alias set for it, or in an http block, whose statements its servers and locations inherit,
+// that holds one
+func usesDefaultRoot(c *Context, n *Node) bool {
+	if n == nil || !defaultRootScope(c) {
+		return false
+	}
+	switch block, _ := BlockContext(c, n); block {
+	case "server", "location", "server.if", "location.if", "limit_except":
+		return !rootSetAt(c, n.enclosingBlock())
+	case "http":
+		return rootlessBelow(c, n.enclosingBlock())
+	}
+	return false
+}
+
+// rootlessBelow returns whether an http block, or the top level of a fragment when block is nil, holds a server or
+// location with no root or alias set for it, in its own statements or included files. It is worked out once per block
+func rootlessBelow(c *Context, block *Node) bool {
+	known, _ := c.Data["rootless-below"].(map[*Node]bool)
+	if known == nil {
+		known = map[*Node]bool{}
+		c.Data["rootless-below"] = known
+	}
+	if found, ok := known[block]; ok {
+		return found
+	}
+	found := false
+	var walk func(nodes []*Node)
+	walk = func(nodes []*Node) {
+		eachStatement(nodes, func(n *Node) {
+			if found || !n.IsBlock {
+				return
+			}
+			if (n.Name() == "server" || n.Name() == "location") && !rootSetAt(c, n) {
+				found = true
+				return
+			}
+			walk(n.Children)
+		})
+	}
+	nodes := c.Config.Nodes
+	if block != nil {
+		nodes = block.Children
+	}
+	walk(nodes)
+	known[block] = found
+	return found
+}
+
+// rootSetAt returns whether a root or alias is set for a block: in the block itself or in a block enclosing it. nil
+// stands for the top level: of a whole config, where none can be set, or of a fragment, whose own statements count
+func rootSetAt(c *Context, block *Node) bool {
+	known, _ := c.Data["root-set"].(map[*Node]bool)
+	if known == nil {
+		known = map[*Node]bool{}
+		c.Data["root-set"] = known
+	}
+	chain := []*Node{}
+	set := false
+	for {
+		if k, ok := known[block]; ok {
+			set = k
+			break
+		}
+		if block == nil {
+			set = !wholeConfig(c) && setsRoot(c.Config.Nodes)
+			known[nil] = set
+			break
+		}
+		chain = append(chain, block)
+		block = block.enclosingBlock()
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		set = set || setsRoot(chain[i].Children)
+		known[chain[i]] = set
+	}
+	return set
+}
+
+// setsRoot returns whether statements, included files' included, hold a root or alias
+func setsRoot(nodes []*Node) bool {
+	found := false
+	eachStatement(nodes, func(n *Node) {
+		if n.Name() == "root" || n.Name() == "alias" {
+			found = true
+		}
+	})
+	return found
+}
+
+// eachStatement calls a function for each statement of a block, with the statements of included files in place of
+// their include directive
+func eachStatement(nodes []*Node, f func(n *Node)) {
+	for _, n := range nodes {
+		if n.Name() == "include" && !n.IsBlock {
+			eachStatement(n.Children, f)
+			continue
+		}
+		f(n)
+	}
+}
+
+// locationServesFromRoot returns whether a location serves files from its root: it has try_files or no directive that
+// gives it a content handler serving no file, counting a return, or a rewrite that redirects every request, only when
+// nothing before it stops the rewrite directives. Access directives such as deny all do not count, since nginx skips
+// them for subrequests and a satisfy any inherited from an enclosing block can let a request through on another check.
+// A location with limit_except also serves files unless the limit_except block keeps a handler: requests with the
+// methods it limits use its configuration (ngx_http_update_location_config), where neither the location's return and
+// rewrites nor its handler apply, except a handler that copies itself into limit_except (limitExceptHandlers) or one
+// the limit_except block sets itself
+func locationServesFromRoot(n *Node) bool {
+	tryFiles, handler, stopped := false, false, false
+	copied := false
+	var limitExcept *Node
+	eachStatement(n.Children, func(child *Node) {
+		switch {
+		case child.Name() == "try_files":
+			tryFiles = true
+		case child.Name() == "return":
+			handler = handler || !stopped
+		case child.Name() == "rewrite":
+			handler = handler || !stopped && redirectsAll(child)
+		case child.Name() == "limit_except" && child.IsBlock:
+			limitExcept = child
+		case nonFileHandlers[child.Name()]:
+			handler = true
+			copied = copied || limitExceptHandlers[child.Name()]
+		}
+		stopped = stopped || stopsRewrites(child, false)
+	})
+	if tryFiles || !handler {
+		return true
+	}
+	if limitExcept == nil || copied {
+		return false
+	}
+	own := false
+	eachStatement(limitExcept.Children, func(child *Node) {
+		own = own || nonFileHandlers[child.Name()]
+	})
+	return !own
+}
+
+// limitExceptHandlers are the handlers whose module sets them in a limit_except block of their location too when the
+// block sets no handler of its own (clcf->lmt_excpt in the proxy, fastcgi, uwsgi, scgi, grpc and tunnel modules'
+// merge_loc_conf). The others, such as return, empty_gif, stub_status, memcached_pass, perl, content_by_lua* and the
+// echo and js_content directives, are not, so requests with the methods limit_except limits get no handler from them
+var limitExceptHandlers = map[string]bool{
+	"proxy_pass": true, "fastcgi_pass": true, "uwsgi_pass": true, "scgi_pass": true, "grpc_pass": true, "tunnel_pass": true,
+}
+
+// stopsRewrites returns whether a statement can stop nginx's rewrite directives at its level, so a return after it
+// may not run: break, a rewrite with the break flag, or at the server level also the last flag, which there goes on to
+// the location search with the new uri, or an if holding one of those. In a location, rewrite last goes to the
+// location the new uri picks, which is judged on its own
+func stopsRewrites(n *Node, serverLevel bool) bool {
+	switch n.Name() {
+	case "break":
+		return true
+	case "rewrite":
+		args := n.Args()
+		if len(args) < 3 {
+			return false
+		}
+		flag := args[len(args)-1]
+		return flag == "break" || serverLevel && flag == "last"
+	case "if":
+		stops := false
+		eachStatement(n.Children, func(child *Node) {
+			stops = stops || stopsRewrites(child, serverLevel)
+		})
+		return stops
+	}
+	return false
+}
+
+// serverServesFromRoot returns whether a server serves files from its root for requests no location takes: it has
+// neither a location / that every uri starting with / reaches, a catch-all regex location, nor a return or a
+// rewrite that redirects every request that nothing before it at the server level can skip. A try_files at the server
+// level only applies to requests no location takes, so it changes nothing here, and deny all does not count, as in
+// locationServesFromRoot
+func serverServesFromRoot(n *Node) bool {
+	done, stopped := false, false
+	eachStatement(n.Children, func(child *Node) {
+		defer func() { stopped = stopped || stopsRewrites(child, true) }()
+		switch child.Name() {
+		case "return":
+			done = done || !stopped
+		case "rewrite":
+			done = done || !stopped && redirectsAll(child)
+		case "location":
+			args := child.Args()
+			if len(args) == 1 && (args[0] == "/" || args[0] == "^~/") || len(args) == 2 && (args[0] == "^~" && args[1] == "/" || catchAllRegex(args)) {
+				done = true
+			}
+		}
+	})
+	return !done
+}
+
+// catchAllPatterns are regexes that match every uri holding a character other than a line feed, or any uri at all,
+// even one that does not start with /. A pattern anchored with $ is left out, since without multiline mode it does not
+// match a uri holding a decoded line feed, such as /a%0Ab
+var catchAllPatterns = map[string]bool{".": true, "^": true, ".*": true, "^.*": true, "(.*)": true, "^(.*)": true}
+
+// catchAllRegex returns whether the arguments of a location are one of catchAllPatterns
+func catchAllRegex(args []string) bool {
+	return len(args) == 2 && (args[0] == "~" || args[0] == "~*") && catchAllPatterns[args[1]]
+}
+
+// redirectsAll returns whether a rewrite sends every request a redirect: a regex in catchAllPatterns, with the redirect
+// or permanent flag or a replacement starting with http://, https:// or $scheme, which nginx answers with a redirect
+func redirectsAll(n *Node) bool {
+	args := n.Args()
+	if len(args) < 2 || !catchAllPatterns[args[0]] {
+		return false
+	}
+	if len(args) == 3 && (args[2] == "redirect" || args[2] == "permanent") {
+		return true
+	}
+	replacement := args[1]
+	return len(args) == 2 && (strings.HasPrefix(replacement, "http://") || strings.HasPrefix(replacement, "https://") || strings.HasPrefix(replacement, "$scheme"))
 }
 
 // checkRootAppend checks a root that requests with any uri can reach. nginx drops a trailing / from root and

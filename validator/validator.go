@@ -554,7 +554,7 @@ func (l *loader) nodes(statements []*nginxconfig.Statement, parent *rules.Node, 
 		}
 		files, err := nginxconfig.IncludeFilesFS(glob, arg, l.confRoot)
 		if glob.outside {
-			return nil, fmt.Errorf("%s:%d: include pattern %s lists a directory outside the root of the filesystem", statement.File, statement.Line, arg)
+			return nil, fmt.Errorf("%s:%d: include pattern %s lists a directory outside the root of the filesystem", statement.File, statement.Line, rules.IncludePatternText(arg, l.confRoot))
 		}
 		if glob.refused {
 			continue
