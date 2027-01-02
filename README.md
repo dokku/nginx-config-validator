@@ -37,7 +37,7 @@ nginx-config-validator presets show standard|strict
 
 `explain` prints a rule's summary, risk, default action, options, a refused and an allowed example, and the rule's action and option keys in the policy. Some rules also read other policy keys, such as `allow.scripting` or `paths.serve`; the rule's docs page names them.
 
-`parse` prints the file's statements as JSON, with each statement's name, arguments, file and line, the statements of its block, and for an `include` the files it read and their statements. `dump` prints the file as config text with includes expanded in place, like `nginx -T` without running nginx: each `include` that read files is kept as a comment, an `include` that matched no files is printed as it is, and each part read from a file starts with a `# file:line` comment, with the path quoted when it holds a control character. Statements are printed byte for byte, like `cat` and `nginx -T`, so control characters in the config reach the terminal. Neither prints the body of a Lua block, which the parser skips. Both take no policy, so they follow every include the caller can read, within the same file, byte and depth limits as `check`. They are tools for the person who owns the config, not for checking configs from someone else.
+`parse` prints the file's statements as JSON, with each statement's name, arguments, file and line, the statements of its block, and for an `include` the files it read and their statements. `dump` prints the file as config text with includes expanded in place, like `nginx -T` without running nginx: each `include` that read files is kept as a comment, an `include` that matched no files is printed as it is, and each part read from a file starts with a `# file:line` comment, with the path quoted when it holds a control character. Statements are printed byte for byte, like `cat` and `nginx -T`, so control characters in the config reach the terminal. Neither prints the body of a Lua block, which the parser skips. Both take no policy, so they follow every include the caller can read, within the same file, byte, depth and statement limits as `check`. They are tools for the person who owns the config, not for checking configs from someone else.
 
 `simulate` shows which `server` and `location` nginx picks for a request, following nginx's own code, and the file path it would serve or the upstream it would proxy to: see [simulate](docs/simulate.md).
 
@@ -51,7 +51,7 @@ Exit codes:
 | 0 | Allowed |
 | 1 | Refused by the policy or by `nginx -t` under `--sandbox-test`, or an unexpected error |
 | 2 | Invalid flags or arguments |
-| 3 | The check could not finish: an invalid policy, an unreadable file, a parse error or a file, byte, depth or include glob limit reached, or `--sandbox-test` could not run `nginx -t` |
+| 3 | The check could not finish: an invalid policy, an unreadable file, a parse error or a file, byte, depth, statement or include glob limit reached, or `--sandbox-test` could not run `nginx -t` |
 
 Every code other than 0 means the config is not allowed. To tell a refusal from an unexpected error, use `--format json`, whose output has an `allowed` field and is only printed when the check finished.
 
@@ -96,6 +96,7 @@ Files are read only through the given `fs.FS`, using absolute nginx paths from i
 - Includes may nest 10 deep, and a cycle is an error.
 - A check reads at most 1000 files and 16 MiB in total.
 - Include globs may look at 100000 files and directory entries in total, `Limits.MaxGlobEntries` in the SDK. More is an error.
+- A check reads at most 1000000 statements in total, `Limits.MaxStatements` in the SDK, counting each block directive, each statement in a block and each statement of an included file. More is an error. A whole config of 2000 apps rendered from dokku's default template has about 150000.
 - Blocks may nest 64 deep, `Limits.MaxBlockDepth` in the SDK, counted from the fragment's top level and continuing through included files, so an include inside two blocks adds to those two. Deeper nesting is an error. The parser is given the same limit for each file, so it refuses a file nested too deep before reading into it, and a higher `Limits.MaxBlockDepth` is not cut short by the parser's own default of 128.
 
 With `paths.check: resolve`, the default, symlinks are followed through the filesystem, which must implement `io/fs.ReadLinkFS`. `os.DirFS` and `validator.RootFS` do. Link targets are read from the root of the filesystem, which matches nginx only when the filesystem is rooted at `/`. With `paths.check: lexical`, paths are compared as cleaned text, for configs whose files live inside another filesystem, such as a container.

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/dokku/nginx-config-validator/policy"
 	"github.com/dokku/nginx-config-validator/rules"
@@ -363,5 +364,68 @@ func TestReportListsFilesAndReadPaths(t *testing.T) {
 	}
 	if got, want := strings.Join(report.ReadPaths, ","), root+"/tls/ca.crt,"+root+"/tls/a.crt"; got != want {
 		t.Errorf("read paths %s, want %s", got, want)
+	}
+}
+
+func TestCheckLimitsStatements(t *testing.T) {
+	limits := DefaultLimits
+	limits.MaxStatements = 5
+	root := writeFiles(t, map[string]string{
+		"ok.conf":       "a;\nlocation / {\n  b;\n  c;\n}\nd;\n",
+		"many.conf":     "a;\nlocation / {\n  b;\n  c;\n}\nd;\ne;\n",
+		"include.conf":  "a;\ninclude inc.conf;\n",
+		"inc.conf":      "b;\nc;\nd;\ne;\n",
+		"fits.conf":     "a;\ninclude fits.d/*.conf;\n",
+		"fits.d/a.conf": "b;\nc;\nd;\n",
+	})
+	for entry, allowed := range map[string]bool{"ok.conf": true, "many.conf": false, "include.conf": false, "fits.conf": true} {
+		seen := []string{}
+		_, err := check(t, root, Input{Entry: filepath.Join(root, entry), Context: "location", ConfRoot: root}, recordRule{seen: &seen}, limits)
+		if allowed && err != nil {
+			t.Errorf("%s: %v", entry, err)
+		}
+		if !allowed && (err == nil || !strings.Contains(err.Error(), "the config has more than 5 statements")) {
+			t.Errorf("%s: expected a statement limit error, got %v", entry, err)
+		}
+	}
+}
+
+func TestCheckUnsetStatementLimitUsesTheDefault(t *testing.T) {
+	root := writeFiles(t, map[string]string{"many.conf": strings.Repeat("x;\n", DefaultLimits.MaxStatements+1)})
+	for _, limits := range []Limits{{}, {MaxStatements: -1}} {
+		seen := []string{}
+		_, err := check(t, root, Input{Entry: filepath.Join(root, "many.conf"), Context: "location", ConfRoot: root}, recordRule{seen: &seen}, limits)
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("more than %d statements", DefaultLimits.MaxStatements)) {
+			t.Errorf("%+v: expected the default statement limit to fail the check, got %v", limits, err)
+		}
+	}
+}
+
+// TestDefaultStatementLimitFitsALargeDokkuHost checks that a whole config of 2000 apps rendered from dokku's default
+// template, with HTTPS on, stays well inside the default statement limit
+func TestDefaultStatementLimitFitsALargeDokkuHost(t *testing.T) {
+	const apps = 2000
+	rendered, err := os.ReadFile(filepath.Join("testdata", "dokku-template", "https.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config strings.Builder
+	for i := range apps {
+		config.WriteString(strings.ReplaceAll(string(rendered), "app", fmt.Sprintf("app%d", i)))
+	}
+	const entry = "/etc/nginx/nginx.conf"
+	fsys := fstest.MapFS{strings.TrimPrefix(entry, "/"): {Data: []byte(config.String())}}
+	loaded, err := Load(context.Background(), Input{FS: fsys, Entry: entry, Context: "http", ConfRoot: "/etc/nginx"}, DefaultLimits)
+	if err != nil {
+		t.Fatalf("a whole config of %d apps failed to load: %v", apps, err)
+	}
+	statements := 0
+	loaded.Walk(func(*rules.Node) { statements++ })
+	t.Logf("a whole config of %d apps has %d statements", apps, statements)
+	if statements*4 > DefaultLimits.MaxStatements {
+		t.Errorf("a whole config of %d apps has %d statements, more than a quarter of the default limit %d", apps, statements, DefaultLimits.MaxStatements)
+	}
+	if _, err := Check(context.Background(), Input{FS: fsys, Entry: entry, Context: "http", ConfRoot: "/etc/nginx"}, &policy.Policy{Version: 1}); err != nil {
+		t.Errorf("a whole config of %d apps failed the check: %v", apps, err)
 	}
 }
