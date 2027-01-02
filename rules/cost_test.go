@@ -271,6 +271,9 @@ func TestSupersededFindingKeptWhenStricter(t *testing.T) {
 	}
 }
 
+// TestCaptureAnalysisCostStaysLinear checks that the capture analysis costs time linear in the config: rewrites scales
+// the number of regexes, and nested and wide scale the size of each regex, its nesting and its number of groups, so a
+// cost quadratic in either shows as more than 4 times the time at 4 times the size
 func TestCaptureAnalysisCostStaysLinear(t *testing.T) {
 	rewrites := func(n int) string {
 		var b strings.Builder
@@ -284,8 +287,8 @@ func TestCaptureAnalysisCostStaysLinear(t *testing.T) {
 	nested := func(n int) string {
 		var b strings.Builder
 		b.WriteString("server {\n  location /a {\n")
-		for i := 0; i < n; i++ {
-			fmt.Fprintf(&b, "    if ($uri ~ ^/%s[^/]x%s$) { return 404; }\n", strings.Repeat("(", 300), strings.Repeat(")", 300))
+		for i := 0; i < 100; i++ {
+			fmt.Fprintf(&b, "    if ($uri ~ ^/%s[^/]x%s$) { return 404; }\n", strings.Repeat("(", n), strings.Repeat(")", n))
 		}
 		b.WriteString("    root /srv/$1;\n  }\n}\n")
 		return b.String()
@@ -293,13 +296,13 @@ func TestCaptureAnalysisCostStaysLinear(t *testing.T) {
 	wide := func(n int) string {
 		var b strings.Builder
 		b.WriteString("server {\n")
-		for i := 0; i < n; i++ {
-			fmt.Fprintf(&b, "  rewrite ^/%d/%s$ /x/$1/$9;\n", i, strings.Repeat("([^/]*)/", 509))
+		for i := 0; i < 100; i++ {
+			fmt.Fprintf(&b, "  rewrite ^/%d/%s$ /x/$1/$9;\n", i, strings.Repeat("([^/]*)/", n))
 		}
 		b.WriteString("  location /a {\n    root /srv/$1;\n  }\n}\n")
 		return b.String()
 	}
-	sizes := map[string]int{"rewrites": 1250, "nested": 25, "wide": 25}
+	sizes := map[string]int{"rewrites": 1250, "nested": 75, "wide": 127}
 	configs := map[string]func(int) string{"rewrites": rewrites, "nested": nested, "wide": wide}
 	for _, id := range []string{"unsafe-path-variable", "dot-segment-in-path", "unsafe-regex-capture"} {
 		for name, config := range configs {
@@ -465,9 +468,13 @@ func deepConfig(depth int, nested bool) string {
 
 // TestDeepBlocksAreWalkedOnce checks that statements in deeply nested blocks do not each walk up to the top level, so
 // a check's cost grows with the number of blocks rather than its square: the lookups are counted, and the same
-// locations nested inside each other must not take much longer than side by side
+// locations nested inside each other must not take much longer than side by side. Under the race detector the
+// config is smaller and only the lookups are counted, since timing there is slow and noisy
 func TestDeepBlocksAreWalkedOnce(t *testing.T) {
-	const depth = 4000
+	depth := 4000
+	if raceEnabled {
+		depth = 1000
+	}
 	counters := map[string]*int{}
 	for _, what := range []string{"enclosing", "slash-location", "upstream-destination.responders"} {
 		visits, restore := rules.CountVisits(what)
@@ -500,7 +507,7 @@ func TestDeepBlocksAreWalkedOnce(t *testing.T) {
 	}
 	nested := timed(true)
 	t.Logf("flat %v, nested %v", flat, nested)
-	if nested > 2*flat+200*time.Millisecond {
+	if !raceEnabled && nested > 2*flat+200*time.Millisecond {
 		t.Errorf("%d nested locations took %v, against %v side by side", depth, nested, flat)
 	}
 	for what, visits := range counters {
@@ -511,9 +518,13 @@ func TestDeepBlocksAreWalkedOnce(t *testing.T) {
 }
 
 // TestDeepTLSBlocksAreWalkedOnce checks that tls-floor and the upstream rules look up the settings and the block a
-// statement is in without walking up to the top level from every deeply nested location
+// statement is in without walking up to the top level from every deeply nested location. Under the race detector the
+// config is smaller and only the lookups are counted, as in TestDeepBlocksAreWalkedOnce
 func TestDeepTLSBlocksAreWalkedOnce(t *testing.T) {
-	const depth = 8000
+	depth := 8000
+	if raceEnabled {
+		depth = 1000
+	}
 	visits, restore := rules.CountVisits("tls-floor.settings")
 	defer restore()
 	p, _ := presets.Named("strict")
@@ -556,7 +567,7 @@ func TestDeepTLSBlocksAreWalkedOnce(t *testing.T) {
 	*visits = 0
 	nested := timed(true)
 	t.Logf("flat %v, nested %v", flat, nested)
-	if nested > 2*flat+200*time.Millisecond {
+	if !raceEnabled && nested > 2*flat+200*time.Millisecond {
 		t.Errorf("%d nested locations took %v, against %v side by side", depth, nested, flat)
 	}
 	if *visits > 2*4*(depth+2) {
