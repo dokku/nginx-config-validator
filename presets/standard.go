@@ -66,7 +66,8 @@ func refuse(options map[string]any) policy.RuleConfig {
 }
 
 // Standard returns the standard policy: the path and directive rules with the usual nginx directories, the
-// controller rules that keep a config to the directive tables, and the gixy-style rules as warnings
+// controller rules that keep a config to the directive tables, and the gixy-style rules as warnings. tls-floor is off,
+// since the stock nginx.conf of Debian 12 and Ubuntu 22.04 still enables TLSv1 and TLSv1.1
 func Standard() *policy.Policy {
 	p := &policy.Policy{
 		Version: 1,
@@ -107,6 +108,7 @@ func Standard() *policy.Policy {
 			"module-not-allowed":          refuse(nil),
 			"upstream-destination":        {Action: policy.ActionOff},
 			"resolver-not-allowed":        {Action: policy.ActionOff},
+			"tls-floor":                   {Action: policy.ActionOff},
 		},
 	}
 	for _, id := range rules.GixyRules {
@@ -117,8 +119,9 @@ func Standard() *policy.Policy {
 
 // Strict returns the strict policy: the standard policy with autoindex, captures in log paths, location paths
 // outside a plain charset, control characters and unknown directives refused, upstreams limited to public addresses,
-// the config's own upstream blocks and listed host names, no resolver until one is listed, Lua and njs denied, and
-// max_risk low, so the gixy-style rules above low risk refuse
+// the config's own upstream blocks and listed host names, no resolver until one is listed, TLS below TLSv1.2, weak
+// ciphers and TLS upstreams without certificate checks refused, Lua and njs denied, and max_risk low, so the
+// gixy-style rules above low risk refuse
 func Strict() *policy.Policy {
 	p := Standard()
 	p.MaxRisk = policy.RiskLow
@@ -131,5 +134,7 @@ func Strict() *policy.Policy {
 	p.Upstreams = &policy.Upstreams{Hostnames: "list"}
 	p.Rules["upstream-destination"] = refuse(nil)
 	p.Rules["resolver-not-allowed"] = refuse(nil)
+	p.TLS = &policy.TLS{Min: "TLSv1.2", RequireUpstreamVerify: true}
+	p.Rules["tls-floor"] = refuse(nil)
 	return p
 }

@@ -1,6 +1,7 @@
 // Package data holds the bundled tables the version-aware rules use: nginx deprecations, the nginx packages of
-// Linux distributions, and nginx security advisories. deprecations.json is kept by hand. distros.json and cves.json
-// are rebuilt by scheduled CI jobs.
+// Linux distributions, and nginx security advisories, and nginx's default TLS protocols per release for tls-floor.
+// deprecations.json and tls-defaults.json are kept by hand. distros.json and cves.json are rebuilt by scheduled CI
+// jobs.
 package data
 
 import (
@@ -19,6 +20,9 @@ var distrosJSON []byte
 
 //go:embed cves.json
 var cvesJSON []byte
+
+//go:embed tls-defaults.json
+var tlsDefaultsJSON []byte
 
 // Deprecation is a directive, or a parameter of one, that nginx deprecated
 type Deprecation struct {
@@ -165,4 +169,39 @@ var bundled = func() *Tables {
 // Bundled returns the tables built into the package
 func Bundled() *Tables {
 	return bundled
+}
+
+// TLSDefault is the protocols nginx enables when ssl_protocols, proxy_ssl_protocols, grpc_ssl_protocols or
+// uwsgi_ssl_protocols is not set, from one release until the next entry's
+type TLSDefault struct {
+	// Since is the first release with these defaults
+	Since string `json:"since"`
+
+	// Protocols are the protocol names, oldest first
+	Protocols []string `json:"protocols"`
+
+	// Source links to the nginx commit that set them
+	Source string `json:"source"`
+}
+
+// ParseTLSDefaults reads the JSON of tls-defaults.json
+func ParseTLSDefaults(data []byte) ([]TLSDefault, error) {
+	var defaults []TLSDefault
+	if err := json.Unmarshal(data, &defaults); err != nil {
+		return nil, fmt.Errorf("tls defaults: %w", err)
+	}
+	return defaults, nil
+}
+
+var bundledTLSDefaults = func() []TLSDefault {
+	defaults, err := ParseTLSDefaults(tlsDefaultsJSON)
+	if err != nil {
+		panic(fmt.Sprintf("the bundled tls defaults do not parse: %v", err))
+	}
+	return defaults
+}()
+
+// TLSDefaults returns nginx's default protocols per release, oldest release first
+func TLSDefaults() []TLSDefault {
+	return append([]TLSDefault{}, bundledTLSDefaults...)
 }

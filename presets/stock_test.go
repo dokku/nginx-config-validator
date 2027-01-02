@@ -29,6 +29,32 @@ func TestStandardAndStrictAllowStockConfigs(t *testing.T) {
 	}
 }
 
+func TestStrictRefusesOldStockTLSProtocols(t *testing.T) {
+	for _, distro := range []string{"debian-12", "ubuntu-22.04"} {
+		for _, tc := range []struct {
+			name    string
+			allowed bool
+		}{{"standard", true}, {"strict", false}} {
+			t.Run(distro+" "+tc.name, func(t *testing.T) {
+				p, _ := presets.Named(tc.name)
+				in := validator.Input{FS: os.DirFS(filepath.Join("testdata", "stock", distro)), Entry: "/etc/nginx/nginx.conf", Context: "main", ConfRoot: "/etc/nginx"}
+				report, err := validator.Check(context.Background(), in, p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if report.Allowed != tc.allowed {
+					t.Fatalf("allowed = %t, want %t: %+v", report.Allowed, tc.allowed, report.Findings)
+				}
+				for _, f := range report.Findings {
+					if f.Action == policy.ActionRefuse && f.RuleID != "tls-floor" {
+						t.Errorf("only tls-floor should refuse, got %+v", f)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestRuntimeFilesInThePresets(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -80,7 +106,7 @@ func TestStrictChecksUpstreamsAndResolvers(t *testing.T) {
 		config  string
 		allowed bool
 	}{
-		{"public address", "server {\n  location / {\n    proxy_pass https://203.0.113.5;\n  }\n}\n", true},
+		{"public address", "server {\n  location / {\n    proxy_pass http://203.0.113.5;\n  }\n}\n", true},
 		{"loopback", "server {\n  location / {\n    proxy_pass http://127.0.0.1:8080;\n  }\n}\n", false},
 		{"upstream defined here", "upstream app {\n  server 203.0.113.5;\n}\nserver {\n  location / {\n    proxy_pass http://app;\n  }\n}\n", true},
 		{"unlisted host name", "server {\n  location / {\n    proxy_pass http://api.example.com;\n  }\n}\n", false},

@@ -203,3 +203,33 @@ func TestHasControl(t *testing.T) {
 		}
 	}
 }
+
+func TestBundledTLSDefaults(t *testing.T) {
+	defaults := TLSDefaults()
+	if len(defaults) == 0 {
+		t.Fatal("no tls defaults")
+	}
+	known := map[string]int{"SSLv2": 0, "SSLv3": 1, "TLSv1": 2, "TLSv1.1": 3, "TLSv1.2": 4, "TLSv1.3": 5}
+	var previous []int
+	for _, d := range defaults {
+		since := version(t, d.Since, d.Since)
+		if previous != nil && directives.CompareVersions(since, previous) <= 0 {
+			t.Errorf("%s is not after the entry before it", d.Since)
+		}
+		previous = since
+		last := -1
+		for _, protocol := range d.Protocols {
+			rank, ok := known[protocol]
+			if !ok || rank <= last {
+				t.Errorf("%s: protocols %v must be known names, oldest first", d.Since, d.Protocols)
+			}
+			last = rank
+		}
+		if !sourcePattern.MatchString(d.Source) {
+			t.Errorf("%s: source %q must be nginx's CHANGES file or an nginx commit", d.Since, d.Source)
+		}
+	}
+	if oldest := directives.NginxVersions()[0]; directives.CompareVersions(version(t, oldest, oldest), version(t, defaults[0].Since, defaults[0].Since)) < 0 {
+		t.Errorf("the oldest release in the directive tables, %s, is before the first tls default, %s", oldest, defaults[0].Since)
+	}
+}
