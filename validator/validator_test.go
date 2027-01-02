@@ -10,6 +10,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	nginxconfig "github.com/dokku/nginx-config-parser"
 	"github.com/dokku/nginx-config-validator/policy"
 	"github.com/dokku/nginx-config-validator/rules"
 )
@@ -390,13 +391,138 @@ func TestCheckLimitsStatements(t *testing.T) {
 	}
 }
 
+func TestCheckLimitsTokens(t *testing.T) {
+	limits := DefaultLimits
+	limits.MaxTokens = 10
+	root := writeFiles(t, map[string]string{
+		"ok.conf":       "a b;\nlocation / {\n  c d;\n}\n",
+		"many.conf":     "a b c d e f;\nlocation / {\n  g h i;\n}\n",
+		"comment.conf":  "a;\n# b c d e f g h i j k\n",
+		"include.conf":  "a b c;\ninclude inc.conf;\n",
+		"inc.conf":      "d e f g h i;\n",
+		"fits.conf":     "a;\ninclude fits.d/*.conf;\n",
+		"fits.d/a.conf": "b c d;\n",
+	})
+	for entry, allowed := range map[string]bool{"ok.conf": true, "many.conf": false, "comment.conf": false, "include.conf": false, "fits.conf": true} {
+		seen := []string{}
+		_, err := check(t, root, Input{Entry: filepath.Join(root, entry), Context: "location", ConfRoot: root}, recordRule{seen: &seen}, limits)
+		if allowed && err != nil {
+			t.Errorf("%s: %v", entry, err)
+		}
+		if !allowed && (err == nil || !strings.Contains(err.Error(), "the config may hold more than 10 tokens")) {
+			t.Errorf("%s: expected a token limit error, got %v", entry, err)
+		}
+	}
+}
+
+func TestCheckLimitsStatementTokens(t *testing.T) {
+	limits := DefaultLimits
+	limits.MaxStatementTokens = 4
+	root := writeFiles(t, map[string]string{
+		"ok.conf":    "a b c d;\nlocation / {\n  e f g h;\n}\n",
+		"many.conf":  "a b c d e;\n",
+		"block.conf": "location / {\n  a b c d e;\n}\n",
+	})
+	for entry, allowed := range map[string]bool{"ok.conf": true, "many.conf": false, "block.conf": false} {
+		seen := []string{}
+		_, err := check(t, root, Input{Entry: filepath.Join(root, entry), Context: "location", ConfRoot: root}, recordRule{seen: &seen}, limits)
+		if allowed && err != nil {
+			t.Errorf("%s: %v", entry, err)
+		}
+		if !allowed && (err == nil || !errors.Is(err, nginxconfig.ErrTooManyTokens)) {
+			t.Errorf("%s: expected a statement token limit error, got %v", entry, err)
+		}
+	}
+}
+
+// TestCheckStatementLimitStopsTheParser checks that a file is parsed with the statements left after the files before
+// it, so the parser stops partway through a file that would pass the limit
+func TestCheckStatementLimitStopsTheParser(t *testing.T) {
+	limits := DefaultLimits
+	limits.MaxStatements = 5
+	root := writeFiles(t, map[string]string{
+		"include.conf":  "a;\nb;\ninclude inc.conf;\n",
+		"inc.conf":      "c;\nd;\ne;\nf;\n",
+		"full.conf":     "a;\nb;\nc;\nd;\ninclude full.d/*.conf;\n",
+		"full.d/a.conf": "e;\n",
+	})
+	for _, entry := range []string{"include.conf", "full.conf"} {
+		seen := []string{}
+		_, err := check(t, root, Input{Entry: filepath.Join(root, entry), Context: "location", ConfRoot: root}, recordRule{seen: &seen}, limits)
+		if err == nil || !strings.Contains(err.Error(), "the config has more than 5 statements, reached in "+filepath.Join(root, "inc.conf")) && !strings.Contains(err.Error(), "the config has more than 5 statements, reached in "+filepath.Join(root, "full.d", "a.conf")) {
+			t.Errorf("%s: expected the statement limit to stop the included file, got %v", entry, err)
+		}
+	}
+}
+
+// TestCheckStatementLimitAllowsEmptyFilesAtTheLimit checks that a file with no statements, such as an empty or
+// comment-only include or capture context file, is read once the statements are used up exactly, and that a file with
+// one statement is not
+func TestCheckStatementLimitAllowsEmptyFilesAtTheLimit(t *testing.T) {
+	limits := DefaultLimits
+	limits.MaxStatements = 5
+	root := writeFiles(t, map[string]string{
+		"empty.conf":       "a;\nb;\nc;\nd;\ninclude empty.d/*.conf;\n",
+		"empty.d/a.conf":   "",
+		"empty.d/b.conf":   "# a b c;\n\n",
+		"one.conf":         "a;\nb;\nc;\nd;\ninclude one.d/*.conf;\n",
+		"one.d/a.conf":     "# a b c\n",
+		"one.d/b.conf":     "e;\n",
+		"capture.conf":     "a;\nb;\nc;\nd;\ne;\n",
+		"context.conf":     "# context\n",
+		"context-one.conf": "f;\n",
+	})
+	cases := []struct {
+		entry   string
+		context []string
+		allowed bool
+	}{
+		{"empty.conf", nil, true},
+		{"one.conf", nil, false},
+		{"capture.conf", []string{"context.conf"}, true},
+		{"capture.conf", []string{"context-one.conf"}, false},
+	}
+	for _, tc := range cases {
+		context := []string{}
+		for _, file := range tc.context {
+			context = append(context, filepath.Join(root, file))
+		}
+		seen := []string{}
+		_, err := check(t, root, Input{Entry: filepath.Join(root, tc.entry), Context: "location", ConfRoot: root, CaptureContext: context}, recordRule{seen: &seen}, limits)
+		if tc.allowed && err != nil {
+			t.Errorf("%s %v: %v", tc.entry, tc.context, err)
+		}
+		if !tc.allowed && (err == nil || !strings.Contains(err.Error(), "the config has more than 5 statements")) {
+			t.Errorf("%s %v: expected a statement limit error, got %v", tc.entry, tc.context, err)
+		}
+	}
+}
+
 func TestCheckUnsetStatementLimitUsesTheDefault(t *testing.T) {
 	root := writeFiles(t, map[string]string{"many.conf": strings.Repeat("x;\n", DefaultLimits.MaxStatements+1)})
-	for _, limits := range []Limits{{}, {MaxStatements: -1}} {
+	for _, limits := range []Limits{{MaxTokens: 2 * DefaultLimits.MaxStatements}, {MaxStatements: -1, MaxTokens: 2 * DefaultLimits.MaxStatements}} {
 		seen := []string{}
 		_, err := check(t, root, Input{Entry: filepath.Join(root, "many.conf"), Context: "location", ConfRoot: root}, recordRule{seen: &seen}, limits)
 		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("more than %d statements", DefaultLimits.MaxStatements)) {
 			t.Errorf("%+v: expected the default statement limit to fail the check, got %v", limits, err)
+		}
+	}
+}
+
+func TestCheckUnsetTokenLimitsUseTheDefaults(t *testing.T) {
+	root := writeFiles(t, map[string]string{
+		"many.conf": strings.Repeat(strings.Repeat("x ", 99)+"x;\n", DefaultLimits.MaxTokens/100+1),
+		"long.conf": strings.Repeat("x ", DefaultLimits.MaxStatementTokens) + "x;\n",
+	})
+	for _, limits := range []Limits{{}, {MaxTokens: -1, MaxStatementTokens: -1}} {
+		seen := []string{}
+		_, err := check(t, root, Input{Entry: filepath.Join(root, "many.conf"), Context: "location", ConfRoot: root}, recordRule{seen: &seen}, limits)
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("may hold more than %d tokens", DefaultLimits.MaxTokens)) {
+			t.Errorf("%+v: expected the default token limit to fail the check, got %v", limits, err)
+		}
+		_, err = check(t, root, Input{Entry: filepath.Join(root, "long.conf"), Context: "location", ConfRoot: root}, recordRule{seen: &seen}, limits)
+		if err == nil || !errors.Is(err, nginxconfig.ErrTooManyTokens) {
+			t.Errorf("%+v: expected the default statement token limit to fail the check, got %v", limits, err)
 		}
 	}
 }
@@ -421,7 +547,11 @@ func TestDefaultStatementLimitFitsALargeDokkuHost(t *testing.T) {
 	}
 	statements := 0
 	loaded.Walk(func(*rules.Node) { statements++ })
-	t.Logf("a whole config of %d apps has %d statements", apps, statements)
+	tokens := countTokens([]byte(config.String()))
+	t.Logf("a whole config of %d apps has %d statements and at most %d tokens", apps, statements, tokens)
+	if tokens*2 > DefaultLimits.MaxTokens {
+		t.Errorf("a whole config of %d apps may hold %d tokens, more than half of the default limit %d", apps, tokens, DefaultLimits.MaxTokens)
+	}
 	if statements*4 > DefaultLimits.MaxStatements {
 		t.Errorf("a whole config of %d apps has %d statements, more than a quarter of the default limit %d", apps, statements, DefaultLimits.MaxStatements)
 	}

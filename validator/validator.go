@@ -33,8 +33,17 @@ type Limits struct {
 	// MaxGlobEntries is how many directory entries and files the include globs of a check may look at in total
 	MaxGlobEntries int
 	// MaxStatements is how many statements a check may read in total, counting block directives, the statements in
-	// their blocks and the statements of included files
+	// their blocks and the statements of included files. Each file is parsed with what is left, so the parser stops
+	// partway through a file that would pass it
 	MaxStatements int
+	// MaxTokens is how many tokens a check may read in total, across every file. Each file's tokens are counted before
+	// it is parsed, as an upper bound that also counts the words of comments and Lua block bodies, so a check over it
+	// stops before the parser builds them. The memory a check takes grows with its tokens and statements: up to about
+	// 300 bytes a token when each statement holds one token, where the cost of each statement dominates
+	MaxTokens int
+	// MaxStatementTokens is how many tokens one statement may hold, its directive name included. The parser stops as
+	// soon as a statement passes it
+	MaxStatementTokens int
 }
 
 // withDefaults returns the limits with every field that is zero or less set to its default
@@ -60,6 +69,12 @@ func (l Limits) withDefaults() Limits {
 	if l.MaxStatements <= 0 {
 		l.MaxStatements = defaultMaxStatements
 	}
+	if l.MaxTokens <= 0 {
+		l.MaxTokens = defaultMaxTokens
+	}
+	if l.MaxStatementTokens <= 0 {
+		l.MaxStatementTokens = defaultMaxStatementTokens
+	}
 	return l
 }
 
@@ -73,13 +88,15 @@ const contextCheckInterval = 256
 
 // DefaultLimits are the limits Check uses
 var DefaultLimits = Limits{
-	MaxFiles:        defaultMaxFiles,
-	MaxBytes:        defaultMaxBytes,
-	MaxIncludeDepth: defaultMaxIncludeDepth,
-	MaxBlockDepth:   defaultMaxBlockDepth,
-	MaxFindings:     defaultMaxFindings,
-	MaxGlobEntries:  defaultMaxGlobEntries,
-	MaxStatements:   defaultMaxStatements,
+	MaxFiles:           defaultMaxFiles,
+	MaxBytes:           defaultMaxBytes,
+	MaxIncludeDepth:    defaultMaxIncludeDepth,
+	MaxBlockDepth:      defaultMaxBlockDepth,
+	MaxFindings:        defaultMaxFindings,
+	MaxGlobEntries:     defaultMaxGlobEntries,
+	MaxStatements:      defaultMaxStatements,
+	MaxTokens:          defaultMaxTokens,
+	MaxStatementTokens: defaultMaxStatementTokens,
 }
 
 // Contexts are the values Input.Context accepts
@@ -87,13 +104,15 @@ var Contexts = []string{"main", "http", "server", "location", "stream", "stream.
 
 // default* are the limits a Limits field that is zero or less uses, whatever DefaultLimits holds
 const (
-	defaultMaxFiles        = 1000
-	defaultMaxBytes        = 16 << 20
-	defaultMaxIncludeDepth = 10
-	defaultMaxBlockDepth   = 64
-	defaultMaxFindings     = 1000
-	defaultMaxGlobEntries  = 100000
-	defaultMaxStatements   = 1000000
+	defaultMaxFiles           = 1000
+	defaultMaxBytes           = 16 << 20
+	defaultMaxIncludeDepth    = 10
+	defaultMaxBlockDepth      = 64
+	defaultMaxFindings        = 1000
+	defaultMaxGlobEntries     = 100000
+	defaultMaxStatements      = 1000000
+	defaultMaxTokens          = 1000000
+	defaultMaxStatementTokens = 10000
 )
 
 // FindingLimitID is the rule ID of the last finding of a report that reached Limits.MaxFindings
@@ -439,6 +458,8 @@ type loader struct {
 	globEntries int
 	// statements counts the statements read so far
 	statements int
+	// tokens counts the tokens the files read so far may hold, as countTokens bounds them
+	tokens int
 }
 
 // load reads and parses one file and expands its includes. stack holds the files being read, to find cycles. Unset
@@ -464,7 +485,16 @@ func (l *loader) load(file string, pattern string, parent *rules.Node, captureOn
 		return nil, err
 	}
 
-	statements, err := nginxconfig.ParseWithOptions(data, file, nginxconfig.ParseOptions{MaxDepth: l.limits.MaxBlockDepth})
+	l.tokens += countTokens(data)
+	if l.tokens > l.limits.MaxTokens {
+		return nil, fmt.Errorf("the config may hold more than %d tokens, reached in %s", l.limits.MaxTokens, file)
+	}
+	remaining := max(l.limits.MaxStatements-l.statements, 1)
+	options := nginxconfig.ParseOptions{MaxDepth: l.limits.MaxBlockDepth, MaxStatements: remaining, MaxStatementTokens: l.limits.MaxStatementTokens}
+	statements, err := nginxconfig.ParseWithOptions(data, file, options)
+	if errors.Is(err, nginxconfig.ErrTooManyStatements) || err == nil && l.statements+len(statements) > l.limits.MaxStatements {
+		return nil, fmt.Errorf("the config has more than %d statements, reached in %s", l.limits.MaxStatements, file)
+	}
 	if err != nil {
 		return nil, err
 	}
