@@ -109,16 +109,16 @@ var includePath = includeRule{
 	}},
 	mayFollow: func(c *Context, n *Node, file string) bool {
 		ok, err := c.Paths.Within(file, c.Policy.Paths.Include, false)
-		pattern := c.IncludePattern()
+		pattern := includePatternText(c)
 		switch {
 		case err != nil && pattern != "":
 			c.Report(n, "a file matched by include pattern %s cannot be checked", pattern)
 		case err != nil:
 			c.Report(n, "include path %s cannot be checked: %v", file, err)
 		case !ok && pattern != "":
-			c.Report(n, "a file matched by include pattern %s is not in an allowed directory", pattern)
+			c.Report(n, "a file matched by include pattern %s is outside paths.include", pattern)
 		case !ok:
-			c.Report(n, "include path %s is not in an allowed directory", file)
+			c.Report(n, "include path %s is outside paths.include", file)
 		default:
 			return true
 		}
@@ -128,14 +128,27 @@ var includePath = includeRule{
 		ok, err := c.Paths.Within(dir, c.Policy.Paths.Include, false)
 		switch {
 		case err != nil:
-			c.Report(n, "include pattern %s lists a directory that cannot be checked", c.IncludePattern())
+			c.Report(n, "include pattern %s lists a directory that cannot be checked", includePatternText(c))
 		case !ok:
-			c.Report(n, "include pattern %s lists a directory outside the allowed include directories", c.IncludePattern())
+			c.Report(n, "include pattern %s lists a directory outside paths.include", includePatternText(c))
 		default:
 			return true
 		}
 		return !c.refuses()
 	},
+}
+
+// includePatternText returns the include glob pattern being expanded for findings, saying for a relative pattern that
+// it is read from the conf root, or "" when no glob is being expanded
+func includePatternText(c *Context) string {
+	pattern := c.IncludePattern()
+	if pattern == "" || strings.HasPrefix(pattern, "/") {
+		return pattern
+	}
+	if c.Config.ConfRoot == "" {
+		return pattern + ", which is relative,"
+	}
+	return pattern + ", read from the conf root " + c.Config.ConfRoot + ","
 }
 
 var includeNotAllowed = includeRule{
